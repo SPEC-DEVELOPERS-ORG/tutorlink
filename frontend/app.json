@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "TutorLink",
+    "slug": "tutorlink-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.specdevelopers.tutorlink"
+    },
+    "android": {
+      "package": "com.specdevelopers.tutorlink"
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-font"
+    ]
+  }
+}
