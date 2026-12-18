@@ -1,27 +1,76 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
+
+const reportStatuses = ['Open', 'Under Review', 'Resolved', 'Dismissed'];
+const reportReasonCategories = [
+  'misleading_profile',
+  'inappropriate_review',
+  'spam',
+  'harassment',
+  'safety_concern',
+  'suspected_abuse',
+  'other',
+];
 
 const reportSchema = new mongoose.Schema(
   {
+    reporterUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      select: false,
+    },
     targetType: { type: String, required: true, enum: ['user', 'review'] },
     targetId: { type: mongoose.Schema.Types.ObjectId, required: true },
-    reasonCategory: { type: String, required: true, trim: true },
-    handlingLevel: { type: Number, enum: [1, 2, 3] },
+    reasonCategory: {
+      type: String,
+      required: true,
+      enum: reportReasonCategories,
+    },
+    handlingLevel: { type: Number, required: true, enum: [1, 2, 3] },
     explanation: String,
-    // Exact report status values are not defined in the source documentation.
-    status: String,
+    status: {
+      type: String,
+      required: true,
+      default: 'Open',
+      enum: reportStatuses,
+    },
     resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     resolutionNote: String,
+    isRetentionHoldActive: { type: Boolean, required: true, default: false },
+    retentionHoldReleasedAt: Date,
   },
   { timestamps: true },
 );
+
+reportSchema.pre('validate', function synchronizeRetentionHold() {
+  const isClosed = ['Resolved', 'Dismissed'].includes(this.status);
+
+  if (isClosed) {
+    if (this.isRetentionHoldActive && !this.retentionHoldReleasedAt) {
+      this.retentionHoldReleasedAt = new Date();
+    }
+    this.isRetentionHoldActive = false;
+    return;
+  }
+
+  if (this.handlingLevel >= 2) {
+    this.isRetentionHoldActive = true;
+    this.retentionHoldReleasedAt = undefined;
+  }
+});
 
 reportSchema.index(
   { status: 1, handlingLevel: 1, createdAt: 1 },
   { name: 'idx_reports_status_level_created_at' },
 );
 
+configureSerialization(reportSchema, {
+  omitFields: ['reporterUserId'],
+});
+
 const Report = mongoose.models.Report ??
   mongoose.model('Report', reportSchema, 'reports');
 
-export { reportSchema as ReportSchema };
+export { reportReasonCategories, reportSchema as ReportSchema, reportStatuses };
 export default Report;

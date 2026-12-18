@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
 
 const parentProfileSchema = new mongoose.Schema({
   userId: {
@@ -15,6 +16,8 @@ parentProfileSchema.index(
   { userId: 1 },
   { unique: true, name: 'uniq_parent_profiles_user_id' },
 );
+
+configureSerialization(parentProfileSchema);
 
 const ParentProfile = mongoose.models.ParentProfile ??
   mongoose.model('ParentProfile', parentProfileSchema, 'parentProfiles');

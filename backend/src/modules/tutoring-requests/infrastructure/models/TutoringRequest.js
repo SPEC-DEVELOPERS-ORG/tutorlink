@@ -1,4 +1,7 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
+
+const MAX_STATUS_HISTORY_ENTRIES = 50;
 
 const requestStatuses = [
   'Pending',
@@ -9,6 +12,30 @@ const requestStatuses = [
   'Cancelled',
   'Completed',
 ];
+
+const statusHistoryEntrySchema = new mongoose.Schema(
+  {
+    fromStatus: { type: String, enum: requestStatuses },
+    toStatus: { type: String, required: true, enum: requestStatuses },
+    actorType: {
+      type: String,
+      required: true,
+      enum: ['parent', 'tutor', 'SYSTEM', 'ADMIN'],
+    },
+    actorUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    changedAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false },
+);
+
+statusHistoryEntrySchema.pre('validate', function validateHistoryActor() {
+  if (this.actorType === 'SYSTEM' && this.actorUserId) {
+    this.invalidate('actorUserId', 'System transitions cannot have a user actor.');
+  }
+  if (this.actorType !== 'SYSTEM' && !this.actorUserId) {
+    this.invalidate('actorUserId', 'User transitions require an actor user ID.');
+  }
+});
 
 const tutoringRequestSchema = new mongoose.Schema(
   {
@@ -37,7 +64,12 @@ const tutoringRequestSchema = new mongoose.Schema(
     languagePreference: String,
     tutorGenderPreference: String,
     additionalRequirements: String,
-    status: { type: String, required: true, enum: requestStatuses },
+    status: {
+      type: String,
+      required: true,
+      default: 'Pending',
+      enum: requestStatuses,
+    },
     // Exact address is private and only selected by an authorized detail operation.
     serviceAddress: { type: String, select: false },
     cancelledBy: {
@@ -47,8 +79,18 @@ const tutoringRequestSchema = new mongoose.Schema(
     cancelledAt: Date,
     cancellationReason: String,
     completionPendingAt: Date,
-    // Entry shape and maximum count are not specified; the field remains an array of status records.
-    statusHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    completionPendingBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    statusHistory: {
+      type: [statusHistoryEntrySchema],
+      default: [],
+      validate: {
+        validator: (entries) => entries.length <= MAX_STATUS_HISTORY_ENTRIES,
+        message: `Status history is limited to ${MAX_STATUS_HISTORY_ENTRIES} entries.`,
+      },
+    },
   },
   { timestamps: true, optimisticConcurrency: true },
 );
@@ -74,8 +116,16 @@ tutoringRequestSchema.index(
   },
 );
 
+configureSerialization(tutoringRequestSchema, {
+  omitFields: ['serviceAddress'],
+});
+
 const TutoringRequest = mongoose.models.TutoringRequest ??
   mongoose.model('TutoringRequest', tutoringRequestSchema, 'tutoringRequests');
 
-export { requestStatuses, tutoringRequestSchema as TutoringRequestSchema };
+export {
+  MAX_STATUS_HISTORY_ENTRIES,
+  requestStatuses,
+  tutoringRequestSchema as TutoringRequestSchema,
+};
 export default TutoringRequest;

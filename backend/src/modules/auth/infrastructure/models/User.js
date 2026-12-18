@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
 
 const canonicalPhoneNumberPattern = /^\+251[79]\d{8}$/;
 
@@ -40,6 +41,7 @@ const userSchema = new mongoose.Schema(
     status: {
       type: String,
       required: true,
+      default: 'active',
       enum: ['active', 'suspended', 'deactivated'],
     },
     suspensionReason: { type: String, trim: true },
@@ -57,13 +59,9 @@ userSchema.index(
 );
 userSchema.index({ role: 1, status: 1 }, { name: 'idx_users_role_status' });
 
-function removePrivateUserFields(_document, value) {
-  delete value.passwordHash;
-  return value;
-}
-
-userSchema.set('toJSON', { transform: removePrivateUserFields });
-userSchema.set('toObject', { transform: removePrivateUserFields });
+configureSerialization(userSchema, {
+  omitFields: ['passwordHash', 'phoneNumber'],
+});
 
 const User =
   mongoose.models.User ?? mongoose.model('User', userSchema, 'users');

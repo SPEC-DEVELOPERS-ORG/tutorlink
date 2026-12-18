@@ -1220,7 +1220,7 @@ Enforce at least the following:
 
 - Require all account and profile fields needed for the relevant workflow.
 
-- Ratings are integers from 1 to 5; tutoring rates are positive and use the MVP-approved currency/representation.
+- Ratings are integers from 1 to 5. For the Jimma MVP, tutor rates are positive numeric ETB amounts paired with a pricing unit; payments remain outside the platform.
 
 - Use finite, documented enum values for request, arrangement, profile-approval, and credential-verification states; enforce only valid transitions.
 
@@ -2430,12 +2430,12 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | --- | --- |
 | users | Shared account and authentication data, canonical unique phone number, role and account status, accepted terms version/time, and mustChangePassword. Never store plaintext passwords or reusable tokens. |
 | parentProfiles | Parent-specific information needed for tutoring requests; keyed by unique userId. |
-| tutorProfiles | Tutor profile data, subjects, grade levels, rates, availability, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional pendingRevision; keyed by unique userId. |
-| verificationDocuments | Private supporting-document metadata, owning tutorId, storage object key, document type, verification status, and lifecycle timestamps. File bytes remain in private object storage. |
-| tutoringRequests | One document per request and its subsequent arrangement lifecycle. Stores parentId, tutorId, status, cancellation details, completion details, optional serviceAddress, and bounded statusHistory. |
-| reviews | Rating and written feedback, with requestId and tutorId; one review per request. |
-| notifications | In-app notifications addressed to one user, including read state and creation time. |
-| reports | User-submitted reports with targetType/targetId, reason category, handling level, optional explanation, status, resolver, and resolution note. |
+| tutorProfiles | Tutor profile data, subjects, grade levels, bounded weekly availability windows, positive ETB rates and pricing unit, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional pendingRevision; keyed by unique userId. |
+| verificationDocuments | Private supporting-document metadata, owning tutorId, storage object key, document type, per-document status (Pending, Verified, Rejected, or ChangesRequested), and lifecycle timestamps. File bytes remain in private object storage. The accepted document types per tutor category remain a pre-launch decision. |
+| tutoringRequests | One document per request and its subsequent arrangement lifecycle. Stores parentId, tutorId, status, cancellation details, completionPendingAt and completionPendingBy, optional serviceAddress, and up to 50 actor-aware statusHistory entries. |
+| reviews | Rating and written feedback, with requestId and tutorId; one review per request. Moderation uses Visible/Hidden status and decision metadata. |
+| notifications | In-app notifications addressed to one user, with eventType, message, optional related resource, read state, creation time, and a unique deduplication key for retry safety. |
+| reports | User-submitted reports with a private reporterUserId, targetType/targetId, reason category, handling level, optional explanation, status, resolver, resolution note, and retention-hold state. |
 | auditLogs | Append-only records of administrative and security actions, including actor, action, target, timestamp, outcome, and correlation id. Warnings and correction requests are typed moderation actions. |
 
 ### Source table 13

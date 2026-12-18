@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
 
 const reviewSchema = new mongoose.Schema(
   {
@@ -23,6 +24,15 @@ const reviewSchema = new mongoose.Schema(
       },
     },
     comment: String,
+    moderationStatus: {
+      type: String,
+      required: true,
+      default: 'Visible',
+      enum: ['Visible', 'Hidden'],
+    },
+    moderatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    moderatedAt: Date,
+    moderationReason: String,
   },
   { timestamps: true },
 );
@@ -35,6 +45,8 @@ reviewSchema.index(
   { tutorId: 1, createdAt: 1 },
   { name: 'idx_reviews_tutor_created_at' },
 );
+
+configureSerialization(reviewSchema);
 
 const Review = mongoose.models.Review ??
   mongoose.model('Review', reviewSchema, 'reviews');

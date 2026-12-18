@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
 
 const verificationDocumentSchema = new mongoose.Schema(
   {
@@ -10,8 +11,12 @@ const verificationDocumentSchema = new mongoose.Schema(
     documentType: { type: String, required: true, trim: true },
     // The value is cleared after file deletion; keep it out of ordinary reads and serialization.
     storageKey: { type: String, default: null, select: false },
-    // Exact review status values are not defined in the source documentation.
-    status: String,
+    status: {
+      type: String,
+      required: true,
+      default: 'Pending',
+      enum: ['Pending', 'Verified', 'Rejected', 'ChangesRequested'],
+    },
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     decidedAt: Date,
   },
@@ -23,16 +28,8 @@ verificationDocumentSchema.index(
   { name: 'idx_verification_documents_tutor_status' },
 );
 
-function removePrivateStorageKey(_document, value) {
-  delete value.storageKey;
-  return value;
-}
-
-verificationDocumentSchema.set('toJSON', {
-  transform: removePrivateStorageKey,
-});
-verificationDocumentSchema.set('toObject', {
-  transform: removePrivateStorageKey,
+configureSerialization(verificationDocumentSchema, {
+  omitFields: ['storageKey'],
 });
 
 const VerificationDocument = mongoose.models.VerificationDocument ??

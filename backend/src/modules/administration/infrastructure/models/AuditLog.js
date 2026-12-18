@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
 
 const auditLogSchema = new mongoose.Schema(
   {
@@ -55,6 +56,8 @@ auditLogSchema.index(
   { actorUserId: 1, createdAt: 1 },
   { name: 'idx_audit_logs_actor_created_at' },
 );
+
+configureSerialization(auditLogSchema);
 
 const AuditLog = mongoose.models.AuditLog ??
   mongoose.model('AuditLog', auditLogSchema, 'auditLogs');
