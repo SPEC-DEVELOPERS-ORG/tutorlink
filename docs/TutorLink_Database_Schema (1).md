@@ -48,7 +48,7 @@ erDiagram
 {
   "_id": "ObjectId",
   "fullName": "String, required",
-  "phoneNumber": "String, required, UNIQUE (canonical format)",
+  "phoneNumber": "String, required, UNIQUE (canonical +2517XXXXXXXX or +2519XXXXXXXX format)",
   "passwordHash": "String, required (bcrypt or Argon2; never plaintext, never returned)",
   "role": "String, enum role, exactly one per account",
   "status": "String, enum accountStatus",
@@ -274,7 +274,7 @@ Append-only: the API database role may insert and read, never update or delete. 
 
 ## Integrity Rules (6.9)
 
-- Phone numbers are normalized to the canonical format and unique.
+- Phone numbers are normalized to `+2517XXXXXXXX` or `+2519XXXXXXXX` before storage and are unique.
 - Ratings are integers 1 to 5; rates are positive.
 - Request, approval and credential states use finite enums with only valid transitions.
 - Use Mongoose validation, application rules and indexes together; none replaces server-side authorization.

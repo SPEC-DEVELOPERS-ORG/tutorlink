@@ -1216,7 +1216,7 @@ Use Mongoose validation, application rules, and MongoDB indexes together. Valida
 
 Enforce at least the following:
 
-- Normalize phone numbers to the agreed canonical format and enforce uniqueness.
+- Normalize Ethiopian mobile numbers to +2517XXXXXXXX (Safaricom) or +2519XXXXXXXX (Ethio Telecom) and enforce uniqueness.
 
 - Require all account and profile fields needed for the relevant workflow.
 

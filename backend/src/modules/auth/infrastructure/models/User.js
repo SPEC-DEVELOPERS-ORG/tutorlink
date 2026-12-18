@@ -1,9 +1,36 @@
 import mongoose from 'mongoose';
 
+const canonicalPhoneNumberPattern = /^\+251[79]\d{8}$/;
+
+function normalizePhoneNumber(value) {
+  if (typeof value !== 'string') return value;
+
+  const compactValue = value.trim().replace(/[\s()-]/g, '');
+
+  if (/^0[79]\d{8}$/.test(compactValue)) {
+    return `+251${compactValue.slice(1)}`;
+  }
+
+  if (/^251[79]\d{8}$/.test(compactValue)) {
+    return `+${compactValue}`;
+  }
+
+  return compactValue;
+}
+
 const userSchema = new mongoose.Schema(
   {
     fullName: { type: String, required: true, trim: true },
-    phoneNumber: { type: String, required: true, select: false },
+    phoneNumber: {
+      type: String,
+      required: true,
+      select: false,
+      set: normalizePhoneNumber,
+      match: [
+        canonicalPhoneNumberPattern,
+        'Phone number must use +2517XXXXXXXX or +2519XXXXXXXX format.',
+      ],
+    },
     passwordHash: { type: String, required: true, select: false },
     role: {
       type: String,
@@ -41,5 +68,5 @@ userSchema.set('toObject', { transform: removePrivateUserFields });
 const User =
   mongoose.models.User ?? mongoose.model('User', userSchema, 'users');
 
-export { userSchema as UserSchema };
+export { normalizePhoneNumber, userSchema as UserSchema };
 export default User;

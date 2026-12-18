@@ -795,7 +795,7 @@ Goal:
 Parents and tutors can register and log in with phone number and password.
 
 Acceptance criteria:
-- Phone numbers are normalized to +2519XXXXXXXX before storage.
+- Phone numbers are normalized to +2517XXXXXXXX (Safaricom) or +2519XXXXXXXX (Ethio Telecom) before storage; local 07 and 09 formats are accepted.
 - Public registration rejects the administrator role.
 - Protected endpoints require a valid access token.
 - Suspended or deactivated accounts are refused.
