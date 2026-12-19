@@ -1,0 +1,325 @@
+# TutorLink — Database Schema
+
+**Source:** TutorLink Technical Documentation v2.1 (Part VI, plus Parts I, V, VIII, IX) · **Stack:** MongoDB Atlas + Mongoose
+
+This schema records the documented baseline and the implementation defaults selected for B1. Field names follow the documented camelCase convention (Section 6.7). Remaining unresolved items are listed at the end.
+
+## Conventions (6.1, 6.6, 6.7)
+
+- `_id` is an ObjectId. References use descriptive ObjectId fields (`userId`, `tutorId`, `parentId`, `requestId`).
+- Collections are camelCase plural, models are PascalCase singular, fields are camelCase.
+- `createdAt` and `updatedAt` on applicable collections.
+- Booleans use `is/has/can`; workflow states are enums, not boolean flags.
+- Mongoose JSON output uses a string `id` derived from `_id`, and omits `_id` and `__v`.
+- JSON serializers omit `passwordHash`, `phoneNumber`, `storageKey`, `serviceAddress`, `reporterUserId`, and notification deduplication keys. Authorized responses use explicit DTOs for restricted data.
+- MongoDB has no foreign keys, so repositories validate references, type, state and ownership.
+- Each module owns its collections; only the backend connects to the database.
+
+## ERD (6.4, 6.5)
+
+```mermaid
+erDiagram
+    users ||--o| parentProfiles : "userId"
+    users ||--o| tutorProfiles : "userId"
+    tutorProfiles ||--o{ verificationDocuments : "tutorId"
+    users ||--o{ tutoringRequests : "parentId / tutorId"
+    tutoringRequests ||--o| reviews : "requestId"
+    users ||--o{ notifications : "userId"
+    users ||--o{ reports : "reporter"
+    users ||--o{ auditLogs : "actorUserId"
+```
+
+## Enums
+
+```json
+{
+  "role": ["parent", "tutor", "administrator"],
+  "accountStatus": ["active", "suspended", "deactivated"],
+  "approvalStatus": ["Draft", "Submitted", "Approved", "Rejected", "ChangesRequested", "Suspended"],
+  "credentialStatus": ["None", "Pending", "Verified", "Rejected", "ChangesRequested"],
+  "requestStatus": ["Pending", "Accepted", "Completion Pending", "Declined", "Withdrawn", "Cancelled", "Completed"],
+  "documentStatus": ["Pending", "Verified", "Rejected", "ChangesRequested"],
+  "reportStatus": ["Open", "Under Review", "Resolved", "Dismissed"],
+  "reviewModerationStatus": ["Visible", "Hidden"],
+  "reportHandlingLevel": { "1": "Standard", "2": "Safety concern", "3": "Urgent or serious" }
+}
+```
+
+---
+
+## 1. users (5.2, 6.5, 6.12)
+
+```json
+{
+  "_id": "ObjectId",
+  "fullName": "String, required",
+  "phoneNumber": "String, required, UNIQUE (canonical +2517XXXXXXXX or +2519XXXXXXXX format)",
+  "passwordHash": "String, required (bcrypt or Argon2; never plaintext, never returned)",
+  "role": "String, enum role, exactly one per account",
+  "status": "String, enum accountStatus (default active)",
+  "suspensionReason": "String",
+  "suspendedUntil": "Date, optional (no date = suspended until an administrator changes it)",
+  "termsVersion": "String (accepted terms version)",
+  "termsAcceptedAt": "Date (accepted terms time)",
+  "mustChangePassword": "Boolean",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes:** `{ phoneNumber }` unique · `{ role, status }`
+Administrators are provisioned through a restricted process, never public registration. Public registration allows only `parent` and `tutor`.
+
+## 2. parentProfiles (6.5)
+
+```json
+{
+  "_id": "ObjectId",
+  "userId": "ObjectId -> users, UNIQUE",
+  "learnerGrade": "String",
+  "subjects": ["String"],
+  "neighborhood": "String"
+}
+```
+
+**Indexes:** `{ userId }` unique
+Names and phone numbers stay in `users`. Never store a learner's full name or exact home address here.
+
+## 3. tutorProfiles (FR-07, 5.5, 6.5)
+
+```json
+{
+  "_id": "ObjectId",
+  "userId": "ObjectId -> users, UNIQUE",
+  "picture": "String (file reference)",
+  "category": "CurrentUniversityStudent | UniversityGraduate | QualifiedTeacher",
+  "education": "String",
+  "institution": "String (institution or qualification)",
+  "experienceYears": "Number",
+  "gender": "String, optional",
+  "description": "String",
+  "subjects": ["String"],
+  "gradeLevels": ["String"],
+  "languages": ["String"],
+  "serviceAreas": ["String (Jimma neighborhoods)"],
+  "availability": "array of weekly local-time windows (dayOfWeek Monday-Sunday, startTime/endTime HH:mm), max 28 total and 4 per day, non-overlapping",
+  "rates": { "amount": "positive Number", "pricingUnit": "String", "currency": "ETB" },
+  "approvalStatus": "String, enum approvalStatus (default Draft)",
+  "credentialStatus": "String, enum credentialStatus (one overall value; default None)",
+  "ratingAvg": "Number",
+  "ratingCount": "Number",
+  "publishedProfile": "Object (snapshot used by search, includes the rating summary)",
+  "pendingRevision": "Object, optional (material changes awaiting admin review)",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes:** `{ userId }` unique · `{ approvalStatus }` · `{ subjects }` · `{ gradeLevels }` · `{ serviceAreas }` · `{ credentialStatus }`
+Array fields are indexed separately, never together in one compound index.
+
+**Rules**
+- Approval and credential verification are separate. Submitting a document never makes a tutor Verified.
+- Minor fields (description, availability, rates, subjects, grade levels, languages, service areas) publish immediately.
+- Material fields (category, qualifications, institution, documents, full name, picture) create a `pendingRevision`; the approved profile stays visible until the admin decides.
+- Changing category, qualifications, institution or documents resets `credentialStatus` to `Pending` (name or picture alone does not).
+- `credentialStatus`: `Verified` when every required document is Verified; `Rejected` if any required document is Rejected; otherwise `Pending`.
+- Search shows only `Approved`, active tutors, read from `publishedProfile`.
+- The profile must pass required-field validation, and have at least one supporting document, before submission.
+
+## 4. verificationDocuments (5.5, 6.5, 8.17)
+
+File bytes stay in private object storage; only metadata is stored here.
+
+```json
+{
+  "_id": "ObjectId",
+  "tutorId": "ObjectId -> tutor",
+  "documentType": "String",
+  "storageKey": "String (private; never exposed; cleared after file deletion)",
+  "status": "String, enum documentStatus (default Pending; each document has its own review status)",
+  "reviewedBy": "ObjectId -> administrator (kept after file deletion)",
+  "decidedAt": "Date (kept after file deletion)",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes:** `{ tutorId, status }`
+Allowed file types: PDF, JPEG, PNG. Only the owner and administrators may access documents; every administrator read is audited.
+
+## 5. tutoringRequests (5.7, 6.5)
+
+One document holds the request and its whole arrangement.
+
+```json
+{
+  "_id": "ObjectId",
+  "parentId": "ObjectId -> users",
+  "tutorId": "ObjectId -> users",
+  "learnerGradeLevel": "String",
+  "subjects": ["String"],
+  "academicNeeds": "String (needs and objectives)",
+  "neighborhood": "String",
+  "preferredSchedule": "String",
+  "languagePreference": "String, optional",
+  "tutorGenderPreference": "String, optional",
+  "additionalRequirements": "String",
+  "status": "String, enum requestStatus (default Pending)",
+  "serviceAddress": "String, optional (never in the initial request)",
+  "cancelledBy": "parent | tutor | SYSTEM | ADMIN",
+  "cancelledAt": "Date",
+  "cancellationReason": "String (e.g. TUTOR_SUSPENDED)",
+  "completionPendingAt": "Date (reset every time the status enters Completion Pending)",
+  "completionPendingBy": "ObjectId -> users, optional (party who initiated the current completion confirmation)",
+  "statusHistory": "bounded array (maximum 50) of {fromStatus, toStatus, actorType, actorUserId, changedAt}; actorType is parent | tutor | SYSTEM | ADMIN",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes**
+- `{ parentId, createdAt }`
+- `{ tutorId, status, createdAt }`
+- `{ status, completionPendingAt }`
+- `{ parentId, tutorId }` unique, partial where `status = "Pending"` (one Pending request per parent/tutor pair)
+
+**Status flow (5.7)**
+
+```json
+{
+  "Pending": ["Accepted", "Declined", "Withdrawn", "Cancelled (system, tutor suspended)"],
+  "Accepted": ["Completion Pending", "Cancelled"],
+  "Completion Pending": ["Completed", "Accepted (completion rejected)", "Cancelled"],
+  "Declined": [],
+  "Withdrawn": [],
+  "Cancelled": [],
+  "Completed": []
+}
+```
+
+**Rules**
+- Accept only through a conditional update where `status` is still `Pending`. Every transition is conditional on expected status and ownership; invalid transitions return 409.
+- `Completion Pending` becomes `Completed` automatically after 7 days from `completionPendingAt` (scheduled, idempotent job).
+- Pending requests do not expire; the parent may withdraw them.
+- Suspended or deactivated tutors cannot accept requests; their Pending requests are cancelled with `cancelledBy = SYSTEM`, reason `TUTOR_SUSPENDED`.
+- `serviceAddress` is returned only by the request-detail endpoint, only to the parent and tutor on the request, only while `Accepted` or `Completion Pending`, and every read is audited.
+- Phone numbers are read from `users` at request time, not copied here.
+
+## 6. reviews (5.8, 6.5, 6.9)
+
+```json
+{
+  "_id": "ObjectId",
+  "requestId": "ObjectId -> tutoringRequests, UNIQUE",
+  "tutorId": "ObjectId -> tutor",
+  "rating": "Integer 1 to 5",
+  "comment": "String, optional (written feedback)",
+  "moderationStatus": "String, enum reviewModerationStatus (default Visible)",
+  "moderatedBy": "ObjectId -> administrator",
+  "moderatedAt": "Date",
+  "moderationReason": "String",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes:** `{ requestId }` unique · `{ tutorId, createdAt }`
+Only the parent on a `Completed` request may create its single review. The Review module reports rating changes to the Tutor module, which updates `ratingAvg` and `ratingCount`.
+
+## 7. notifications (5.9, 6.5)
+
+```json
+{
+  "_id": "ObjectId",
+  "userId": "ObjectId -> users (one recipient)",
+  "eventType": "String, enum (NewTutoringRequest, RequestAccepted, RequestDeclined, ArrangementCancelled, PendingRequestCancelledForTutorSuspension, SuspensionReviewOutcome, CompletionConfirmationRequested, CompletionRejected, CompletionConfirmedAutomatically, ReviewAvailable, TutorProfileApproved, TutorProfileRejected, TutorProfileChangesRequested, CredentialVerificationResult, WarningIssued, AccountSuspended)",
+  "message": "String (maximum 500 characters; no sensitive details)",
+  "relatedResourceType": "tutoringRequest | tutorProfile | verificationDocument | review | user, optional",
+  "relatedResourceId": "ObjectId, optional",
+  "deduplicationKey": "String, required, UNIQUE (idempotent notification creation)",
+  "isRead": "Boolean (default false)",
+  "createdAt": "Date"
+}
+```
+
+**Indexes:** `{ userId, isRead, createdAt }` · `{ deduplicationKey }` unique, sparse
+In-app only (no push, SMS or email in the MVP). Event types follow Section 5.9. Never put phone numbers, addresses or document details in notifications.
+
+## 8. reports (5.10, 6.5, 8.16)
+
+```json
+{
+  "_id": "ObjectId",
+  "reporterUserId": "ObjectId -> users (private; excluded from JSON output)",
+  "targetType": "String (reported user or review)",
+  "targetId": "ObjectId",
+  "reasonCategory": "String, enum (misleading_profile | inappropriate_review | spam | harassment | safety_concern | suspected_abuse | other)",
+  "handlingLevel": "Number, required, 1 | 2 | 3",
+  "explanation": "String, optional",
+  "status": "String, enum reportStatus (default Open)",
+  "resolvedBy": "ObjectId -> administrator",
+  "resolutionNote": "String",
+  "isRetentionHoldActive": "Boolean (default false)",
+  "retentionHoldReleasedAt": "Date",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes:** `{ status, handlingLevel, createdAt }`
+Report statuses are `Open`, `Under Review`, `Resolved`, and `Dismissed`. Reason categories are `misleading_profile`, `inappropriate_review`, `spam`, `harassment`, `safety_concern`, `suspected_abuse`, and `other`. Open level 2 and 3 reports activate the retention hold; resolving or dismissing a report releases that hold. Level 2 reports are reviewed before level 1. The reporter reference is private and omitted from JSON; the reported user never sees who reported.
+
+## 9. auditLogs (6.5, 6.13, 8.20)
+
+```json
+{
+  "_id": "ObjectId",
+  "actorUserId": "ObjectId -> users",
+  "action": "String",
+  "targetType": "String",
+  "targetId": "ObjectId",
+  "outcome": "String",
+  "correlationId": "String",
+  "createdAt": "Date"
+}
+```
+
+**Indexes:** `{ targetType, targetId, createdAt }` · `{ actorUserId, createdAt }`
+Append-only: the API database role may insert and read, never update or delete. Warnings and correction requests are typed moderation actions. Never store addresses or document content.
+
+---
+
+## Integrity Rules (6.9)
+
+- Phone numbers are normalized to `+2517XXXXXXXX` or `+2519XXXXXXXX` before storage and are unique.
+- Ratings are integers 1 to 5; rates are positive.
+- Request, approval and credential states use finite enums with only valid transitions.
+- Use Mongoose validation, application rules and indexes together; none replaces server-side authorization.
+- Use optimistic concurrency or version fields for concurrently edited documents; return a conflict if the stored state changed.
+- Use transactions only when one operation must update several documents atomically (for example a request change plus its audit record); confirm Atlas supports them.
+
+## Lifecycle & Retention (6.12, 8.17)
+
+| Data | Rule |
+|---|---|
+| `serviceAddress` | Cleared 30 days after `Completed` or `Cancelled` by a scheduled job, unless a hold applies |
+| Document files | Deleted 30 days after the decision; unsubmitted uploads after 30 days; account closure within 30 days |
+| Open level 2/3 report or lawful request | Deletion suspended until the matter is closed |
+| Deletion job | Delete the storage object first, then mark metadata deleted and clear the storage reference |
+| Accounts | Use `status` (`active`, `suspended`, `deactivated`); no hard deletes through normal operations |
+| TTL indexes | Not used on audit logs, requests or verification metadata until retention is approved |
+
+## Security (6.16, 8.4)
+
+- Never return password hashes, token material, storage keys or private document references.
+- Restrict service addresses, phone numbers, document metadata and moderation data by role, ownership and workflow state.
+- Least-privilege DB credentials, TLS, Atlas encryption at rest; separate databases and credentials per environment.
+- Migrations are ordered, version-controlled scripts; seed data (sample accounts, Jimma lists of neighborhoods, subjects and grade levels) is for development and test only.
+
+## Remaining Decisions
+
+- Refresh-token storage: Section 5.2 says the User module owns "authentication sessions or refresh-token records" and 8.5 says tokens are stored hashed, but it is not in the collection table.
+- Seeded reference lists (neighborhoods, subjects, grade levels): the document says they are seeded but does not name where they are stored.
+- Accepted verification document types for each tutor category remain a team decision before launch; `documentType` stays a required string until that mapping is approved.
+- Temporary-password storage fields (hashed, one-time, 24-hour expiry).
