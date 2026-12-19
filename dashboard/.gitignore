@@ -13,6 +13,7 @@ dist-ssr/
 .env.test
 .env.*.local
 .env.*
+!.env.example
 
 # Logs & caches
 *.log
