@@ -176,8 +176,12 @@ export const createServerLifecycle = ({
         shutdownDeadlineTimer = undefined;
       }
 
-      logger.log("TutorLink backend shut down successfully.");
       processRef.exitCode = exitCode;
+      try {
+        logger.log("TutorLink backend shut down successfully.");
+      } catch {
+        // Logging must not change the completed cleanup result.
+      }
       return { status: "completed" };
     })();
 

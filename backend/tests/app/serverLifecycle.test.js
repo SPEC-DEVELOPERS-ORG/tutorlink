@@ -214,6 +214,53 @@ test("shutdown closes the HTTP server before disconnecting the database", async 
   assert.deepEqual(shutdownDeadline.pending(), []);
 });
 
+test("successful shutdown remains completed when the success logger throws", async () => {
+  const shutdownDeadline = createManualShutdownDeadline();
+  const processRef = new EventEmitter();
+  const server = createMockServer();
+  let disconnectCalls = 0;
+
+  processRef.exitCode = 0;
+  server.close = (callback) => {
+    server.listening = false;
+    callback();
+  };
+
+  const lifecycle = createServerLifecycle({
+    app: {
+      listen() {
+        return server;
+      },
+    },
+    port: 5000,
+    nodeEnv: "test",
+    connectDatabase: async () => {},
+    disconnectDatabase: async () => {
+      disconnectCalls++;
+    },
+    processRef,
+    scheduleShutdownDeadline: shutdownDeadline.schedule,
+    cancelShutdownDeadline: shutdownDeadline.cancel,
+    logger: {
+      log(message) {
+        if (message === "TutorLink backend shut down successfully.") {
+          throw new Error("Success log failed");
+        }
+      },
+      warn() {},
+      error() {},
+    },
+  });
+
+  await lifecycle.start();
+  const shutdownOutcome = await lifecycle.shutdown("SIGTERM", 0);
+
+  assert.equal(disconnectCalls, 1);
+  assert.equal(shutdownOutcome.status, "completed");
+  assert.equal(processRef.exitCode, 0);
+  assert.deepEqual(shutdownDeadline.pending(), []);
+});
+
 test("a shutdown-start logger error does not prevent deadline arming or cleanup", async () => {
   const shutdownDeadline = createManualShutdownDeadline();
   const processRef = new EventEmitter();
