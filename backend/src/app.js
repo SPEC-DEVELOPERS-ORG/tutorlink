@@ -2,6 +2,50 @@ import express from "express";
 import helmet from "helmet";
 import corsMiddleware from "./config/cors.js";
 
+export const handleAppError = (err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  if (err.message === "Origin not allowed by CORS") {
+    return res.status(403).json({
+      status: "error",
+      message: "Origin not allowed",
+    });
+  }
+
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({
+      status: "error",
+      message: "Invalid JSON payload",
+    });
+  }
+
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({
+      status: "error",
+      message: "Request body is too large",
+    });
+  }
+
+  if (
+    err.type === "encoding.unsupported" ||
+    err.type === "charset.unsupported"
+  ) {
+    return res.status(415).json({
+      status: "error",
+      message: "Unsupported request encoding or charset",
+    });
+  }
+
+  console.error(err);
+
+  return res.status(500).json({
+    status: "error",
+    message: "Internal server error",
+  });
+};
+
 export const createApp = ({
   isDatabaseConnected,
   readinessState,
@@ -49,39 +93,7 @@ export const createApp = ({
   });
 
   // Centralized error handler
-  app.use((err, req, res, next) => {
-    if (res.headersSent) {
-      return next(err);
-    }
-
-    if (err.message === "Origin not allowed by CORS") {
-      return res.status(403).json({
-        status: "error",
-        message: "Origin not allowed",
-      });
-    }
-
-    if (err.type === "entity.parse.failed") {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid JSON payload",
-      });
-    }
-
-    if (err.type === "entity.too.large") {
-      return res.status(413).json({
-        status: "error",
-        message: "Request body is too large",
-      });
-    }
-
-    console.error(err);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Internal server error",
-    });
-  });
+  app.use(handleAppError);
 
   return app;
 };

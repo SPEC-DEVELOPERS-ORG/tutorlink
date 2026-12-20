@@ -1,6 +1,6 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { createApp } from "../../src/app.js";
+import { createApp, handleAppError } from "../../src/app.js";
 
 let server;
 let baseUrl;
@@ -119,4 +119,78 @@ test("JSON payloads larger than 10kb return 413", async () => {
 
   assert.equal(response.status, 413);
   assert.equal(body.message, "Request body is too large");
+});
+
+test("unsupported request encoding returns 415", async () => {
+  const response = await fetch(`${baseUrl}/health`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Encoding": "unsupported",
+    },
+    body: "{}",
+  });
+
+  const body = await response.json();
+
+  assert.equal(response.status, 415);
+  assert.deepEqual(body, {
+    status: "error",
+    message: "Unsupported request encoding or charset",
+  });
+});
+
+test("unsupported request charset returns 415", async () => {
+  const response = await fetch(`${baseUrl}/health`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json; charset=iso-8859-1",
+    },
+    body: "{}",
+  });
+
+  const body = await response.json();
+
+  assert.equal(response.status, 415);
+  assert.deepEqual(body, {
+    status: "error",
+    message: "Unsupported request encoding or charset",
+  });
+});
+
+test("unexpected errors return 500 without internal details", async () => {
+  const response = {
+    headersSent: false,
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+
+  try {
+    handleAppError(
+      new Error("Internal test failure"),
+      {},
+      response,
+      () => {},
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(response.statusCode, 500);
+  assert.deepEqual(response.body, {
+    status: "error",
+    message: "Internal server error",
+  });
+  assert.equal("Internal test failure" in response.body, false);
 });
