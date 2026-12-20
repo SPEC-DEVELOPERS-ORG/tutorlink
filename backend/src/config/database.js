@@ -1,6 +1,10 @@
 import mongoose from "mongoose";
 import config from "./env.js";
 
+export const isDatabaseConnected = () => {
+  return mongoose.connection.readyState === 1;
+};
+
 export const connectDatabase = async () => {
   const uri = config.database.uri;
 
@@ -9,7 +13,9 @@ export const connectDatabase = async () => {
   }
 
   try {
-    await mongoose.connect(uri);
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: config.database.serverSelectionTimeoutMs,
+    });
 
     console.log("MongoDB connected successfully.");
   } catch (error) {
