@@ -1,10 +1,19 @@
-
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import app from "../../src/app.js";
+import { createApp } from "../../src/app.js";
 
 let server;
 let baseUrl;
+let databaseConnected = false;
+
+const readinessState = {
+  isShuttingDown: false,
+};
+
+const app = createApp({
+  isDatabaseConnected: () => databaseConnected,
+  readinessState,
+});
 
 before(async () => {
   server = app.listen(0);
@@ -29,6 +38,19 @@ after(async () => {
   }
 });
 
+test("GET /ready returns 503 when shutdown has started", async () => {
+  readinessState.isShuttingDown = true;
+
+  const response = await fetch(`${baseUrl}/ready`);
+  const body = await response.json();
+
+  assert.equal(response.status, 503);
+  assert.equal(body.status, "error");
+  assert.equal(body.message, "TutorLink backend is not ready");
+
+  readinessState.isShuttingDown = false;
+});
+
 test("GET /health returns 200 and success status", async () => {
   const response = await fetch(`${baseUrl}/health`);
   const body = await response.json();
@@ -36,6 +58,28 @@ test("GET /health returns 200 and success status", async () => {
   assert.equal(response.status, 200);
   assert.equal(body.status, "success");
   assert.equal(body.message, "TutorLink backend is running");
+});
+
+test("GET /ready returns 200 when database is connected", async () => {
+  databaseConnected = true;
+
+  const response = await fetch(`${baseUrl}/ready`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.status, "success");
+  assert.equal(body.message, "TutorLink backend is ready");
+
+  databaseConnected = false;
+});
+
+test("GET /ready returns 503 when database is disconnected", async () => {
+  const response = await fetch(`${baseUrl}/ready`);
+  const body = await response.json();
+
+  assert.equal(response.status, 503);
+  assert.equal(body.status, "error");
+  assert.equal(body.message, "TutorLink backend is not ready");
 });
 
 test("unknown routes return 404", async () => {

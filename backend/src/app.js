@@ -2,64 +2,88 @@ import express from "express";
 import helmet from "helmet";
 import corsMiddleware from "./config/cors.js";
 
-const app = express();
+export const createApp = ({
+  isDatabaseConnected,
+  readinessState,
+}) => {
+  const app = express();
 
-// Security headers
-app.use(helmet());
+  // Security headers
+  app.use(helmet());
 
-// Cross-Origin Resource Sharing
-app.use(corsMiddleware);
+  // Cross-Origin Resource Sharing
+  app.use(corsMiddleware);
 
-// Parse incoming JSON requests
-app.use(express.json({ limit: "10kb" }));
+  // Parse incoming JSON requests
+  app.use(express.json({ limit: "10kb" }));
 
-// Health check
-app.get("/health", (req, res) => {
-  res.status(200).json({
-    status: "success",
-    message: "TutorLink backend is running",
-  });
-});
-
-// Handle unknown routes
-app.use((req, res) => {
-  res.status(404).json({
-    status: "error",
-    message: `Route ${req.originalUrl} not found`,
-  });
-});
-
-// Centralized error handler
-app.use((err, req, res, next) => {
-  if (res.headersSent) {
-    return next(err);
-  }
-
-  if (err.message === "Origin not allowed by CORS") {
-    return res.status(403).json({
-      status: "error",
-      message: "Origin not allowed",
+  // Liveness check
+  app.get("/health", (req, res) => {
+    res.status(200).json({
+      status: "success",
+      message: "TutorLink backend is running",
     });
-  }
-  if (err.type === "entity.parse.failed") {
-    return res.status(400).json({
-      status: "error",
-      message: "Invalid JSON payload",
-    });
-  }
-  if (err.type === "entity.too.large") {
-    return res.status(413).json({
-      status: "error",
-      message: "Request body is too large",
-    });
-  }
-
-  console.error(err);
-
-  return res.status(500).json({
-    status: "error",
-    message: "Internal server error",
   });
-});
 
-export default app;
+  // Readiness check
+  app.get("/ready", (req, res) => {
+    if (readinessState.isShuttingDown || !isDatabaseConnected()) {
+      return res.status(503).json({
+        status: "error",
+        message: "TutorLink backend is not ready",
+      });
+    }
+
+    return res.status(200).json({
+      status: "success",
+      message: "TutorLink backend is ready",
+    });
+  });
+
+  // Handle unknown routes
+  app.use((req, res) => {
+    res.status(404).json({
+      status: "error",
+      message: `Route ${req.originalUrl} not found`,
+    });
+  });
+
+  // Centralized error handler
+  app.use((err, req, res, next) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+
+    if (err.message === "Origin not allowed by CORS") {
+      return res.status(403).json({
+        status: "error",
+        message: "Origin not allowed",
+      });
+    }
+
+    if (err.type === "entity.parse.failed") {
+      return res.status(400).json({
+        status: "error",
+        message: "Invalid JSON payload",
+      });
+    }
+
+    if (err.type === "entity.too.large") {
+      return res.status(413).json({
+        status: "error",
+        message: "Request body is too large",
+      });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({
+      status: "error",
+      message: "Internal server error",
+    });
+  });
+
+  return app;
+};
+
+export default createApp;
