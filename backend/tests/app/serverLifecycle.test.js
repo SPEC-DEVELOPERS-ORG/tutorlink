@@ -92,6 +92,41 @@ test("server starts after a successful database connection", async () => {
   assert.equal(listenCalls, 1);
 });
 
+test("server does not log startup success when listen reports an error", async () => {
+  const listenError = new Error("Port is unavailable");
+  const logMessages = [];
+
+  const lifecycle = createServerLifecycle({
+    app: {
+      listen(port, callback) {
+        callback(listenError);
+        return createMockServer();
+      },
+    },
+    port: 5000,
+    nodeEnv: "test",
+    connectDatabase: async () => {},
+    disconnectDatabase: async () => {},
+    processRef: new EventEmitter(),
+    logger: {
+      log(message) {
+        logMessages.push(message);
+      },
+      warn() {},
+      error() {},
+    },
+  });
+
+  await lifecycle.start();
+
+  assert.equal(
+    logMessages.includes(
+      "TutorLink backend running in test mode on port 5000",
+    ),
+    false,
+  );
+});
+
 test("shutdown waits for a pending database connection before disconnecting", async () => {
   const databaseConnection = createDeferred();
   const readinessState = { isShuttingDown: false };
@@ -259,6 +294,97 @@ test("successful shutdown remains completed when the success logger throws", asy
   assert.equal(shutdownOutcome.status, "completed");
   assert.equal(processRef.exitCode, 0);
   assert.deepEqual(shutdownDeadline.pending(), []);
+});
+
+test("HTTP close logger failure does not prevent database disconnection", async () => {
+  const shutdownDeadline = createManualShutdownDeadline();
+  const processRef = new EventEmitter();
+  const httpCloseError = new Error("HTTP close failed");
+  const server = createMockServer();
+  let disconnectCalls = 0;
+
+  processRef.exitCode = 0;
+  server.close = (callback) => {
+    server.listening = false;
+    callback(httpCloseError);
+  };
+
+  const lifecycle = createServerLifecycle({
+    app: {
+      listen() {
+        return server;
+      },
+    },
+    port: 5000,
+    nodeEnv: "test",
+    connectDatabase: async () => {},
+    disconnectDatabase: async () => {
+      disconnectCalls++;
+    },
+    processRef,
+    scheduleShutdownDeadline: shutdownDeadline.schedule,
+    cancelShutdownDeadline: shutdownDeadline.cancel,
+    logger: {
+      log() {},
+      warn() {},
+      error() {
+        throw new Error("HTTP shutdown log failed");
+      },
+    },
+  });
+
+  await lifecycle.start();
+  const shutdownOutcome = await lifecycle.shutdown("SIGTERM");
+
+  assert.equal(disconnectCalls, 1);
+  assert.equal(shutdownOutcome.status, "failed");
+  assert.equal(shutdownOutcome.error, httpCloseError);
+  assert.equal(processRef.exitCode, 1);
+});
+
+test("one signal after server-error shutdown does not immediately force termination", async () => {
+  const shutdownDeadline = createManualShutdownDeadline();
+  const processRef = new EventEmitter();
+  const terminationCodes = [];
+  const databaseDisconnection = createDeferred();
+  const server = createMockServer();
+  let disconnectCalls = 0;
+
+  processRef.exitCode = 0;
+  server.close = (callback) => {
+    server.listening = false;
+    callback();
+  };
+  const lifecycle = createServerLifecycle({
+    app: {
+      listen() {
+        return server;
+      },
+    },
+    port: 5000,
+    nodeEnv: "test",
+    connectDatabase: async () => {},
+    disconnectDatabase: () => {
+      disconnectCalls++;
+      return databaseDisconnection.promise;
+    },
+    processRef,
+    forceTerminate: (code) => terminationCodes.push(code),
+    scheduleShutdownDeadline: shutdownDeadline.schedule,
+    cancelShutdownDeadline: shutdownDeadline.cancel,
+    logger: createLogger(),
+  });
+
+  await lifecycle.start();
+  const serverErrorShutdown = lifecycle.shutdown("SERVER_ERROR", 1);
+  const operatorShutdown = lifecycle.shutdown("SIGTERM");
+
+  assert.deepEqual(terminationCodes, []);
+  assert.strictEqual(operatorShutdown, serverErrorShutdown);
+
+  databaseDisconnection.resolve();
+  assert.equal((await serverErrorShutdown).status, "failed");
+  assert.deepEqual(terminationCodes, []);
 });
 
 test("a shutdown-start logger error does not prevent deadline arming or cleanup", async () => {

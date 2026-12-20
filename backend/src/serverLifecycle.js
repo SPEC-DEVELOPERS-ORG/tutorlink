@@ -23,6 +23,10 @@ export const createServerLifecycle = ({
   let shutdownPromise;
   let shutdownDeadlineTimer;
   let resolveShutdownDeadline;
+  let shutdownSignalReceived = false;
+
+  const isShutdownSignal = (signal) =>
+    signal === "SIGINT" || signal === "SIGTERM";
 
   const forceCloseConnections = () => {
     if (!server) return;
@@ -102,15 +106,29 @@ export const createServerLifecycle = ({
   };
 
   const shutdown = (signal, exitCode = 0) => {
-    if (isShuttingDown) {
+    if (
+      isShuttingDown &&
+      isShutdownSignal(signal) &&
+      shutdownSignalReceived
+    ) {
       forceTerminateProcess(
         `Repeated ${signal} received. Forcing process termination.`,
       );
       return shutdownPromise;
     }
 
+    if (isShuttingDown) {
+      if (isShutdownSignal(signal)) {
+        shutdownSignalReceived = true;
+      }
+      return shutdownPromise;
+    }
+
     isShuttingDown = true;
     readinessState.isShuttingDown = true;
+    if (isShutdownSignal(signal)) {
+      shutdownSignalReceived = true;
+    }
 
     const shutdownDeadlinePromise = new Promise((resolve) => {
       resolveShutdownDeadline = resolve;
@@ -143,7 +161,11 @@ export const createServerLifecycle = ({
         await closeHttpServer();
       } catch (error) {
         shutdownError ??= error;
-        logger.error("HTTP server shutdown failed:", error.message);
+        try {
+          logger.error("HTTP server shutdown failed:", error.message);
+        } catch {
+          // Logging must not prevent database cleanup.
+        }
       }
 
       if (terminationRequested) return { status: "terminated" };
@@ -152,7 +174,11 @@ export const createServerLifecycle = ({
         await disconnectDatabase();
       } catch (error) {
         shutdownError ??= error;
-        logger.error("Database shutdown failed:", error.message);
+        try {
+          logger.error("Database shutdown failed:", error.message);
+        } catch {
+          // Logging must not change the database shutdown result.
+        }
       }
 
       if (terminationRequested) return { status: "terminated" };
@@ -209,7 +235,9 @@ export const createServerLifecycle = ({
       // Do not accept requests if shutdown started during connection.
       if (isShuttingDown) return;
 
-      server = app.listen(port, () => {
+      server = app.listen(port, (error) => {
+        if (error) return;
+
         logger.log(
           `TutorLink backend running in ${nodeEnv} mode on port ${port}`,
         );
