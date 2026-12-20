@@ -41,7 +41,12 @@ app.use((err, req, res, next) => {
       message: "Origin not allowed",
     });
   }
-
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({
+      status: "error",
+      message: "Invalid JSON payload",
+    });
+  }
   if (err.type === "entity.too.large") {
     return res.status(413).json({
       status: "error",
