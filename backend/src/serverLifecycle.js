@@ -4,44 +4,205 @@ export const createServerLifecycle = ({
   nodeEnv,
   connectDatabase,
   disconnectDatabase,
+  httpDrainTimeoutMs = 10000,
+  shutdownTimeoutMs = 60000,
+  readinessState = { isShuttingDown: false },
   processRef = process,
+  forceTerminate = (exitCode) => processRef.exit(exitCode),
+  scheduleShutdownDeadline = (callback, timeoutMs) =>
+    setTimeout(callback, timeoutMs),
+  cancelShutdownDeadline = (timer) => clearTimeout(timer),
   logger = console,
 }) => {
   let server;
   let isShuttingDown = false;
+  let terminationRequested = false;
+  let shutdownError;
+  let startupError;
+  let databaseConnectionPromise;
+  let shutdownPromise;
+  let shutdownDeadlineTimer;
+  let resolveShutdownDeadline;
 
-  const shutdown = async (signal, exitCode = 0) => {
-    if (isShuttingDown) return;
+  const forceCloseConnections = () => {
+    if (!server) return;
 
-    isShuttingDown = true;
-    logger.log(`${signal} received. Shutting down gracefully...`);
+    logger.warn("Forcing remaining HTTP connections to close.");
+    server.closeAllConnections?.();
+  };
+
+  const closeHttpServer = async () => {
+    if (!server?.listening) return;
+
+    await new Promise((resolve, reject) => {
+      let drainTimer;
+
+      const cleanup = () => {
+        if (drainTimer) {
+          clearTimeout(drainTimer);
+        }
+      };
+
+      drainTimer = setTimeout(() => {
+        logger.warn(
+          `HTTP connection drain exceeded ${httpDrainTimeoutMs}ms.`,
+        );
+        forceCloseConnections();
+      }, httpDrainTimeoutMs);
+
+      server.close((error) => {
+        cleanup();
+
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      });
+    });
+  };
+
+  const forceTerminateProcess = (reason) => {
+    if (terminationRequested) return;
+
+    terminationRequested = true;
+    processRef.exitCode = 1;
+
+    const terminationErrors = [];
 
     try {
-      if (server?.listening) {
-        await new Promise((resolve, reject) => {
-          server.close((error) => {
-            if (error) reject(error);
-            else resolve();
-          });
-        });
+      logger.error(reason);
+    } catch (error) {
+      terminationErrors.push(error);
+    }
+
+    const timer = shutdownDeadlineTimer;
+    shutdownDeadlineTimer = undefined;
+
+    if (timer !== undefined) {
+      try {
+        cancelShutdownDeadline(timer);
+      } catch (error) {
+        terminationErrors.push(error);
+      }
+    }
+
+    const outcome = { status: "failed" };
+
+    if (shutdownError !== undefined) {
+      outcome.error = shutdownError;
+    }
+
+    if (terminationErrors.length > 0) {
+      outcome.terminationErrors = terminationErrors;
+    }
+
+    resolveShutdownDeadline?.(outcome);
+    forceTerminate(1);
+  };
+
+  const shutdown = (signal, exitCode = 0) => {
+    if (isShuttingDown) {
+      forceTerminateProcess(
+        `Repeated ${signal} received. Forcing process termination.`,
+      );
+      return shutdownPromise;
+    }
+
+    isShuttingDown = true;
+    readinessState.isShuttingDown = true;
+
+    const shutdownDeadlinePromise = new Promise((resolve) => {
+      resolveShutdownDeadline = resolve;
+    });
+
+    shutdownDeadlineTimer = scheduleShutdownDeadline(() => {
+      forceTerminateProcess(
+        `Shutdown exceeded ${shutdownTimeoutMs}ms. Forcing process termination.`,
+      );
+    }, shutdownTimeoutMs);
+
+    try {
+      logger.log(`${signal} received. Shutting down gracefully...`);
+    } catch (error) {
+      shutdownError ??= error;
+    }
+
+    const cleanupPromise = (async () => {
+      if (databaseConnectionPromise) {
+        try {
+          await databaseConnectionPromise;
+        } catch {
+          // Startup records and reports connection failures.
+        }
       }
 
-      await disconnectDatabase();
+      if (terminationRequested) return { status: "terminated" };
+
+      try {
+        await closeHttpServer();
+      } catch (error) {
+        shutdownError ??= error;
+        logger.error("HTTP server shutdown failed:", error.message);
+      }
+
+      if (terminationRequested) return { status: "terminated" };
+
+      try {
+        await disconnectDatabase();
+      } catch (error) {
+        shutdownError ??= error;
+        logger.error("Database shutdown failed:", error.message);
+      }
+
+      if (terminationRequested) return { status: "terminated" };
+
+      if (shutdownError) {
+        processRef.exitCode = 1;
+        return { status: "failed", error: shutdownError };
+      }
+
+      if (startupError || exitCode !== 0) {
+        processRef.exitCode = startupError ? 1 : exitCode;
+        if (shutdownDeadlineTimer !== undefined) {
+          cancelShutdownDeadline(shutdownDeadlineTimer);
+          shutdownDeadlineTimer = undefined;
+        }
+        return { status: "failed" };
+      }
+
+      if (shutdownDeadlineTimer !== undefined) {
+        cancelShutdownDeadline(shutdownDeadlineTimer);
+        shutdownDeadlineTimer = undefined;
+      }
 
       logger.log("TutorLink backend shut down successfully.");
       processRef.exitCode = exitCode;
-    } catch (error) {
-      logger.error("Error during shutdown:", error.message);
-      processRef.exitCode = 1;
-    }
+      return { status: "completed" };
+    })();
+
+    shutdownPromise = Promise.race([
+      cleanupPromise,
+      shutdownDeadlinePromise,
+    ]);
+
+    return shutdownPromise;
   };
 
   const start = async () => {
-    try {
-      // Connect to MongoDB before accepting requests.
-      await connectDatabase();
+    if (isShuttingDown) return;
 
-      // Do not start the HTTP server if shutdown began during database connection.
+    try {
+      databaseConnectionPromise = Promise.resolve()
+        .then(connectDatabase)
+        .catch((error) => {
+          startupError = error;
+          throw error;
+        });
+
+      await databaseConnectionPromise;
+
+      // Do not accept requests if shutdown started during connection.
       if (isShuttingDown) return;
 
       server = app.listen(port, () => {
@@ -56,7 +217,12 @@ export const createServerLifecycle = ({
       });
     } catch (error) {
       logger.error("Failed to start TutorLink backend:", error.message);
-      processRef.exit(1);
+
+      if (isShuttingDown) {
+        processRef.exitCode = 1;
+      } else {
+        processRef.exit(1);
+      }
     }
   };
 
