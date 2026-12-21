@@ -21,7 +21,7 @@ export const authApi = {
     return apiRequest('/auth/logout', { method: 'POST', skipUnauthorizedRedirect: true });
   },
   getMe() {
-    return apiRequest('/users/me', { method: 'GET', skipUnauthorizedRedirect: true });
+    return apiRequest('/auth/me', { method: 'GET', skipUnauthorizedRedirect: true });
   },
   changePassword(payload) {
     return apiRequest('/users/me/password', { method: 'PATCH', body: payload });
