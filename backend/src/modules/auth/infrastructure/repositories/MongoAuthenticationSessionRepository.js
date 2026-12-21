@@ -57,7 +57,12 @@ export default class MongoAuthenticationSessionRepository extends Authentication
     { session } = {},
   ) {
     const result = await this.AuthenticationSession.updateOne(
-      { _id: sessionId, userId, revokedAt: null },
+      {
+        _id: sessionId,
+        userId,
+        revokedAt: null,
+        credentialVersion: { $not: { $gte: credentialVersion } },
+      },
       { $set: { credentialVersion } },
       { runValidators: true, ...(session ? { session } : {}) },
     );

@@ -210,6 +210,7 @@ test('session repository can update credential versions and revoke sessions', as
   assert.equal(updates[0].filter.refreshTokenHash, 'a'.repeat(64));
   assert.equal(updates[1].filter._id, 'synthetic-session-id');
   assert.equal(updates[1].filter.userId, 'synthetic-user-id');
+  assert.deepEqual(updates[1].filter.credentialVersion, { $not: { $gte: 4 } });
   assert.equal(updates[1].update.$set.credentialVersion, 4);
   assert.equal(updates[1].options.runValidators, true);
   assert.equal(updates[2].filter.userId, 'synthetic-user-id');
