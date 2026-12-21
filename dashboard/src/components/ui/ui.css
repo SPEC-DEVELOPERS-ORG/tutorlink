@@ -42,6 +42,8 @@
 .stat-card-value { color: var(--color-text-primary); font-size: var(--text-2xl); line-height: 1.2; margin-top: var(--space-2); }
 .stat-card-detail { color: var(--color-text-muted); font-size: var(--text-xs); margin-top: var(--space-1); }
 .stat-card-icon { width: 40px; height: 40px; border-radius: var(--radius-md); display: inline-flex; align-items: center; justify-content: center; background: var(--color-primary-soft); color: var(--color-primary); }
+.stat-card-warning .stat-card-icon { background: var(--color-warning-bg); color: var(--color-warning); }
+.stat-card-success .stat-card-icon { background: var(--color-success-bg); color: var(--color-success); }
 
 .page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-6); }
 .page-header h1 { margin: 0; font-size: var(--text-2xl); }
