@@ -59,7 +59,9 @@ export function validateChangePassword({ currentPassword, newPassword, confirmPa
   if (!newPassword || newPassword.length < 6) {
     errors.newPassword = 'New password must be at least 6 characters.';
   }
-  if (newPassword !== confirmPassword) {
+  if (!confirmPassword) {
+    errors.confirmPassword = 'Confirm your new password.';
+  } else if (newPassword !== confirmPassword) {
     errors.confirmPassword = 'Passwords do not match.';
   }
   return errors;
