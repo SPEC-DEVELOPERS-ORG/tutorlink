@@ -9,10 +9,10 @@ const configEnvironment = {
   SHUTDOWN_TIMEOUT_MS: "",
   TRUST_PROXY_HOPS: "0",
   ADMIN_DASHBOARD_ORIGIN: "http://localhost:5173",
-  AUTH_PASSWORD_MIN_LENGTH: "",
-  AUTH_PASSWORD_MAX_LENGTH: "",
-  AUTH_REFRESH_COOKIE_SAME_SITE: "",
-  AUTH_REFRESH_COOKIE_SECURE: "",
+  AUTH_PASSWORD_MIN_LENGTH: "8",
+  AUTH_PASSWORD_MAX_LENGTH: "128",
+  AUTH_REFRESH_COOKIE_SAME_SITE: "lax",
+  AUTH_REFRESH_COOKIE_SECURE: "true",
   AUTH_LOGIN_RATE_WINDOW_MS: "",
   AUTH_LOGIN_RATE_LIMIT: "",
   AUTH_REGISTRATION_RATE_WINDOW_MS: "",
@@ -57,6 +57,9 @@ test("timeout configuration uses the documented defaults", async () => {
   assert.equal(config.trustProxyHops, 0);
   assert.equal(config.auth.mobileRefreshTokenInResponse, true);
   assert.equal(config.auth.passwordChangeSessionScope, "others");
+  assert.deepEqual(config.auth.passwordPolicy, { minLength: 8, maxLength: 128 });
+  assert.equal(config.auth.refreshCookieSameSite, "lax");
+  assert.equal(config.auth.refreshCookieSecure, true);
   assert.equal(config.auth.rateLimits.login.limit, 10);
 });
 
