@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import createAuthModule from '../../src/modules/auth/index.js';
+
+function validConfig(overrides = {}) {
+  return {
+    jwtAccessSecret: 'synthetic-test-secret-'.repeat(3),
+    jwtAccessExpiresIn: '15m',
+    refreshTokenExpiresIn: '30d',
+    passwordPolicy: { minLength: 12, maxLength: 128 },
+    mobileRefreshTokenInResponse: true,
+    dashboardOrigin: 'https://dashboard.example.test',
+    refreshCookieSameSite: 'strict',
+    refreshCookieSecure: true,
+    revokePasswordChangeSessions: async () => 0,
+    ...overrides,
+  };
+}
+
+test('auth module exposes only its documented auth and self-password routes', () => {
+  const authModule = createAuthModule({ config: validConfig() });
+  const authRoutes = authModule.authRoutes.stack.map((layer) => ({
+    method: Object.keys(layer.route.methods)[0],
+    path: layer.route.path,
+  }));
+  const accountRoutes = authModule.userAccountRoutes.stack.map((layer) => ({
+    method: Object.keys(layer.route.methods)[0],
+    path: layer.route.path,
+  }));
+
+  assert.deepEqual(authRoutes, [
+    { method: 'post', path: '/register' },
+    { method: 'post', path: '/login' },
+    { method: 'post', path: '/refresh' },
+    { method: 'post', path: '/logout' },
+    { method: 'get', path: '/me' },
+  ]);
+  assert.deepEqual(accountRoutes, [{ method: 'patch', path: '/me/password' }]);
+  assert.equal(typeof authModule.revokeUserSessions, 'function');
+  assert.equal(typeof authModule.authenticate, 'function');
+  assert.equal(typeof authModule.authorizeRoles, 'function');
+  assert.equal(typeof authModule.requireResourceOwner, 'function');
+  assert.equal(typeof authModule.toAuthHttpError, 'function');
+  assert.equal(Object.hasOwn(authModule, 'userRepository'), false);
+});
+
+test('auth module requires the outstanding password, cookie, and revocation configuration', () => {
+  for (const override of [
+    { passwordPolicy: undefined },
+    { passwordPolicy: { minLength: 0, maxLength: 128 } },
+    { mobileRefreshTokenInResponse: undefined },
+    { refreshCookieSameSite: undefined },
+    { refreshCookieSameSite: 'none', refreshCookieSecure: false },
+    { dashboardOrigin: 'https://dashboard.example.test/path' },
+    { revokePasswordChangeSessions: undefined },
+  ]) {
+    assert.throws(() => createAuthModule({ config: validConfig(override) }), TypeError);
+  }
+});
