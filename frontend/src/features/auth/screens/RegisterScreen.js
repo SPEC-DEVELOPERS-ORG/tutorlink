@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../../context/AuthContext';
 import { JIMMA_NEIGHBORHOODS } from '../../../config/constants';
-import { validateRegisterForm } from '../../../utils/validators';
+import { validateRegisterAcknowledgments, validateRegisterForm } from '../../../utils/validators';
 import { normalizePhoneInput } from '../../../utils/phone';
 import { tokens } from '../../../theme/tokens';
 import { typography } from '../../../theme/typography';
@@ -13,39 +13,85 @@ import { AppInput } from '../../../components/AppInput';
 import { AppSelect } from '../../../components/AppSelect';
 import { AppButton } from '../../../components/AppButton';
 
+const PARENT_ACKNOWLEDGMENTS = [
+  { key: 'termsAccepted', label: 'I accept the Terms of Use.' },
+  { key: 'privacyAccepted', label: 'I accept the Privacy Notice.' },
+  { key: 'learnerDataConsent', label: 'I consent to learner data processing.' },
+];
+
+const TUTOR_ACKNOWLEDGMENTS = [
+  { key: 'termsAccepted', label: 'I accept the Terms of Use.' },
+  { key: 'privacyAccepted', label: 'I accept the Privacy Notice.' },
+  { key: 'conductAccepted', label: 'I accept the Tutor Code of Conduct.' },
+  { key: 'ageConfirmed', label: 'I confirm I am at least 18 years old.' },
+];
+
 export function RegisterScreen({ navigation }) {
   const { register } = useAuth();
   const [role, setRole] = useState('parent');
   const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [acknowledgments, setAcknowledgments] = useState({});
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [registered, setRegistered] = useState(false);
+
+  const acknowledgmentsList = role === 'tutor' ? TUTOR_ACKNOWLEDGMENTS : PARENT_ACKNOWLEDGMENTS;
+
+  const toggleAcknowledgment = (key) => {
+    setAcknowledgments((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const handleRegister = async () => {
-    const validation = validateRegisterForm({ fullName, phone, password, confirmPassword });
-    setErrors(validation);
+    const formValidation = validateRegisterForm({ fullName, phoneNumber, password, confirmPassword });
+    const ackValidation = validateRegisterAcknowledgments(role, acknowledgments);
+    setErrors({ ...formValidation, ...ackValidation });
     setSubmitError('');
-    if (Object.keys(validation).length > 0) return;
+    if (Object.keys(formValidation).length > 0 || Object.keys(ackValidation).length > 0) return;
 
     setLoading(true);
     try {
       await register({
         fullName: fullName.trim(),
-        phone: normalizePhoneInput(phone),
+        phoneNumber: normalizePhoneInput(phoneNumber),
         password,
         role,
         neighborhood: neighborhood || undefined,
       });
+      setRegistered(true);
     } catch (err) {
       setSubmitError(err?.message || 'Registration failed. Please check your details.');
     } finally {
       setLoading(false);
     }
   };
+
+  if (registered) {
+    return (
+      <ScreenContainer>
+        <View style={styles.successContainer}>
+          <Text style={typography.h1}>Account Created</Text>
+          <Text style={typography.body}>
+            Your account has been created successfully. Please sign in to continue.
+          </Text>
+          <AppButton
+            title="Sign In"
+            variant="primary"
+            onPress={() => navigation.navigate('Login')}
+          />
+          <AppButton
+            title="Create Another Account"
+            variant="ghost"
+            onPress={() => setRegistered(false)}
+          />
+        </View>
+      </ScreenContainer>
+    );
+  }
 
   return (
     <ScreenContainer>
@@ -81,9 +127,9 @@ export function RegisterScreen({ navigation }) {
           label="Phone Number"
           placeholder="0911223344"
           keyboardType="phone-pad"
-          value={phone}
-          error={errors.phone}
-          onChangeText={setPhone}
+          value={phoneNumber}
+          error={errors.phoneNumber}
+          onChangeText={setPhoneNumber}
         />
 
         <AppSelect
@@ -112,6 +158,29 @@ export function RegisterScreen({ navigation }) {
           onChangeText={setConfirmPassword}
         />
 
+        <View style={styles.ackSection}>
+          <Text style={styles.ackTitle}>Required acknowledgments</Text>
+          {acknowledgmentsList.map((item) => (
+            <Pressable
+              key={item.key}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: Boolean(acknowledgments[item.key]) }}
+              onPress={() => toggleAcknowledgment(item.key)}
+              style={[styles.ackRow, acknowledgments[item.key] && styles.ackRowActive]}
+            >
+              <Text style={[styles.ackCheckbox, acknowledgments[item.key] && styles.ackCheckboxChecked]}>
+                {acknowledgments[item.key] ? '&#10003;' : '&#10063;'}
+              </Text>
+              <Text style={styles.ackLabel}>{item.label}</Text>
+            </Pressable>
+          ))}
+          {errors.termsAccepted || errors.privacyAccepted || errors.learnerDataConsent || errors.conductAccepted || errors.ageConfirmed ? (
+            <Text style={styles.errorText}>
+              {errors.termsAccepted || errors.privacyAccepted || errors.learnerDataConsent || errors.conductAccepted || errors.ageConfirmed}
+            </Text>
+          ) : null}
+        </View>
+
         <AppButton title="Create Account" loading={loading} onPress={() => void handleRegister()} />
       </Card>
 
@@ -132,4 +201,41 @@ const styles = StyleSheet.create({
     borderRadius: tokens.radii.md,
   },
   errorText: { color: tokens.colors.error, fontSize: 13, fontWeight: '500' },
+  ackSection: { marginTop: tokens.spacing.md, gap: tokens.spacing.sm },
+  ackTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: tokens.colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: tokens.spacing.sm,
+  },
+  ackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: tokens.spacing.sm,
+    paddingVertical: 4,
+  },
+  ackRowActive: { opacity: 0.85 },
+  ackCheckbox: {
+    width: 20,
+    height: 20,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderStrong,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ackCheckboxChecked: {
+    backgroundColor: tokens.colors.primary,
+    borderColor: tokens.colors.primary,
+  },
+  ackLabel: { fontSize: 13, color: tokens.colors.textPrimary },
+  successContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: tokens.spacing.lg,
+    gap: tokens.spacing.md,
+  },
 });
