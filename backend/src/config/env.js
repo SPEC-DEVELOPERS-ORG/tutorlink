@@ -156,15 +156,23 @@ const config = {
     refreshCookieSecure: parseOptionalBoolean("AUTH_REFRESH_COOKIE_SECURE"),
     rateLimits: {
       login: {
-        windowMs: parseInteger("AUTH_LOGIN_RATE_WINDOW_MS", 15 * 60_000),
+        windowMs: parseInteger("AUTH_LOGIN_RATE_WINDOW_MS", 15 * 60_000, {
+          maximum: maxTimerDelayMs,
+        }),
         limit: parseInteger("AUTH_LOGIN_RATE_LIMIT", 10),
       },
       registration: {
-        windowMs: parseInteger("AUTH_REGISTRATION_RATE_WINDOW_MS", 60 * 60_000),
+        windowMs: parseInteger(
+          "AUTH_REGISTRATION_RATE_WINDOW_MS",
+          60 * 60_000,
+          { maximum: maxTimerDelayMs },
+        ),
         limit: parseInteger("AUTH_REGISTRATION_RATE_LIMIT", 5),
       },
       password: {
-        windowMs: parseInteger("AUTH_PASSWORD_RATE_WINDOW_MS", 15 * 60_000),
+        windowMs: parseInteger("AUTH_PASSWORD_RATE_WINDOW_MS", 15 * 60_000, {
+          maximum: maxTimerDelayMs,
+        }),
         limit: parseInteger("AUTH_PASSWORD_RATE_LIMIT", 5),
       },
     },

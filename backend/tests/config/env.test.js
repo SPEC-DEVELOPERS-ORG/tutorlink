@@ -87,6 +87,13 @@ test("proxy, password, and rate-limit numeric configuration reject invalid value
     ["TRUST_PROXY_HOPS", "11", /TRUST_PROXY_HOPS/],
     ["AUTH_PASSWORD_MIN_LENGTH", "0", /AUTH_PASSWORD_MIN_LENGTH/],
     ["AUTH_LOGIN_RATE_LIMIT", "invalid", /AUTH_LOGIN_RATE_LIMIT/],
+    ["AUTH_LOGIN_RATE_WINDOW_MS", String(maxTimerDelayMs + 1), /AUTH_LOGIN_RATE_WINDOW_MS/],
+    [
+      "AUTH_REGISTRATION_RATE_WINDOW_MS",
+      String(maxTimerDelayMs + 1),
+      /AUTH_REGISTRATION_RATE_WINDOW_MS/,
+    ],
+    ["AUTH_PASSWORD_RATE_WINDOW_MS", String(maxTimerDelayMs + 1), /AUTH_PASSWORD_RATE_WINDOW_MS/],
   ];
 
   for (const [name, value, message] of invalidCases) {
