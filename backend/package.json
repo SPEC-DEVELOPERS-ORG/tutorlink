@@ -1,18 +1,16 @@
 {
-  "name": "backend",
+  "name": "tutorlink-backend",
   "version": "1.0.0",
-  "description": "The **single, centralized backend** for TutorLink. Both the [dashboard](../dashboard) and [frontend](../frontend) connect to this same backend — do not create separate backends for them.",
-  "main": "server.js",
+  "description": "Centralized backend API for TutorLink, shared by the frontend and dashboard.",
+  "main": "src/server.js",
   "directories": {
     "test": "tests"
   },
   "scripts": {
-    "test": "node --test tests/database/models.test.js",
-    "start": "node server.js"
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "module",
   "dependencies": {
     "cors": "^2.8.6",
