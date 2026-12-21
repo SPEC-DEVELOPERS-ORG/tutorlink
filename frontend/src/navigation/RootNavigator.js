@@ -20,7 +20,7 @@ export function RootNavigator() {
 
   return (
     <NavigationContainer>
-      {mustChangePassword ? (
+      {isAuthenticated && mustChangePassword ? (
         <ChangePasswordScreen navigation={{ goBack: () => {} }} />
       ) : !isAuthenticated ? (
         <AuthNavigator />
