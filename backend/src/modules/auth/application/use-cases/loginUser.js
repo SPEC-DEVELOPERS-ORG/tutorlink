@@ -62,6 +62,7 @@ export default function createLoginUser({
     const session = await sessionRepository.create({
       userId: user.id,
       refreshTokenHash,
+      credentialVersion: user.credentialVersion ?? 0,
       clientType,
       expiresAt,
     });

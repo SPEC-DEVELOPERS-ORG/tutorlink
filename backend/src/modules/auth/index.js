@@ -95,8 +95,8 @@ export default function createAuthModule({ config, models = {} }) {
   if (normalizedSameSite === 'none' && settings.refreshCookieSecure === false) {
     throw new TypeError('SameSite=None refresh cookies must be Secure.');
   }
-  if (!['all', 'others'].includes(settings.passwordChangeSessionScope)) {
-    throw new TypeError('Password-change session revocation scope must be configured as all or others.');
+  if (settings.passwordChangeSessionScope !== 'others') {
+    throw new TypeError('Password-change session revocation scope must be configured as others.');
   }
 
   const refreshCookie = {
@@ -139,10 +139,19 @@ export default function createAuthModule({ config, models = {} }) {
   });
   const logoutUser = createLogoutUser({ sessionRepository, refreshTokens });
   const getCurrentUser = createGetCurrentUser({ userRepository });
-  const revokePasswordChangeSessions = ({ userId, currentSessionId }) =>
-    settings.passwordChangeSessionScope === 'all'
-      ? sessionRepository.revokeAllForUser(userId)
-      : sessionRepository.revokeOthersForUser(userId, currentSessionId);
+  const revokePasswordChangeSessions = async ({
+    userId,
+    currentSessionId,
+    credentialVersion,
+  }) => {
+    await sessionRepository.updateCredentialVersion(
+      currentSessionId,
+      userId,
+      credentialVersion,
+    );
+
+    return sessionRepository.revokeOthersForUser(userId, currentSessionId);
+  };
   const changeOwnPassword = createChangeOwnPassword({
     userRepository,
     passwordHasher,

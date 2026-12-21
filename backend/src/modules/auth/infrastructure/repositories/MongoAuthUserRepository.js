@@ -9,6 +9,7 @@ function toAuthUserRecord(document, { includeCredentials = false } = {}) {
     role: document.role,
     status: document.status,
     mustChangePassword: Boolean(document.mustChangePassword),
+    credentialVersion: document.credentialVersion ?? 0,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -53,6 +54,7 @@ export default class MongoAuthUserRepository extends AuthUserRepository {
       passwordHash: document.passwordHash,
       status: document.status,
       mustChangePassword: Boolean(document.mustChangePassword),
+      credentialVersion: document.credentialVersion ?? 0,
     };
   }
 
@@ -62,6 +64,7 @@ export default class MongoAuthUserRepository extends AuthUserRepository {
 
     document.passwordHash = passwordHash;
     document.mustChangePassword = false;
+    document.credentialVersion = (document.credentialVersion ?? 0) + 1;
     await document.save();
     return toAuthUserRecord(document);
   }

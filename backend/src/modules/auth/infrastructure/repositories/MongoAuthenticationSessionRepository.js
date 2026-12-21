@@ -7,6 +7,7 @@ function toSessionRecord(document) {
     id: document._id.toString(),
     userId: document.userId.toString(),
     clientType: document.clientType,
+    credentialVersion: document.credentialVersion ?? 0,
     expiresAt: document.expiresAt,
     revokedAt: document.revokedAt,
   };
@@ -45,6 +46,15 @@ export default class MongoAuthenticationSessionRepository extends Authentication
     const result = await this.AuthenticationSession.updateOne(
       { refreshTokenHash, revokedAt: null },
       { $set: { revokedAt } },
+    );
+    return result.modifiedCount;
+  }
+
+  async updateCredentialVersion(sessionId, userId, credentialVersion) {
+    const result = await this.AuthenticationSession.updateOne(
+      { _id: sessionId, userId, revokedAt: null },
+      { $set: { credentialVersion } },
+      { runValidators: true },
     );
     return result.modifiedCount;
   }

@@ -15,6 +15,10 @@ export default class AuthenticationSessionRepository {
     throw new Error('AuthenticationSessionRepository.revokeByTokenHash must be implemented.');
   }
 
+  async updateCredentialVersion() {
+    throw new Error('AuthenticationSessionRepository.updateCredentialVersion must be implemented.');
+  }
+
   async revokeAllForUser() {
     throw new Error('AuthenticationSessionRepository.revokeAllForUser must be implemented.');
   }

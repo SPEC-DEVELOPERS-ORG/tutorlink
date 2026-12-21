@@ -34,10 +34,6 @@ export default function createChangeOwnPassword({
     }
 
     const passwordHash = await passwordHasher.hash(newPassword);
-    const revokedSessionCount = await revokeSessions({
-      userId,
-      currentSessionId,
-    });
     const updatedUser = await userRepository.updatePassword(userId, passwordHash);
     if (!updatedUser) {
       throw new AuthError({
@@ -45,6 +41,12 @@ export default function createChangeOwnPassword({
         message: 'The requested account was not found.',
       });
     }
+
+    const revokedSessionCount = await revokeSessions({
+      userId,
+      currentSessionId,
+      credentialVersion: updatedUser.credentialVersion,
+    });
 
     return {
       passwordChanged: true,

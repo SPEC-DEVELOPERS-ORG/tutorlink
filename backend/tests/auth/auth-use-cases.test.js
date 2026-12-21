@@ -153,6 +153,39 @@ test('login rejects wrong credentials with one generic authentication error', as
   assert.equal(wrongPassword.message, unknownPhone.message);
 });
 
+test('login stamps a new session with the verified credential version', async () => {
+  let createdSession;
+  const loginUser = createLoginUser({
+    userRepository: createUserRepository({
+      id: 'parent-1',
+      phoneNumber: '+251911111111',
+      passwordHash: 'stored-hash',
+      role: 'parent',
+      status: 'active',
+      mustChangePassword: false,
+      credentialVersion: 4,
+    }),
+    sessionRepository: {
+      create: async (session) => {
+        createdSession = session;
+        return { id: 'session-1', ...session };
+      },
+    },
+    passwordHasher: { verify: async () => true, verifyDummy: async () => false },
+    accessTokens: { issue: async () => 'synthetic-access-token' },
+    refreshTokens: { create: () => 'synthetic-refresh-token', hash: () => 'synthetic-hash' },
+    refreshLifetimeMs: 60_000,
+  });
+
+  await loginUser({
+    phoneNumber: '0911111111',
+    password: 'correct-password',
+    clientType: 'mobile',
+  });
+
+  assert.equal(createdSession.credentialVersion, 4);
+});
+
 test('login refuses suspended and deactivated accounts after credential verification', async () => {
   const users = createUserRepository({
     id: 'tutor-1',
@@ -242,6 +275,31 @@ test('refresh rejects suspended and deactivated accounts and revokes their sessi
   }
 });
 
+test('refresh rejects a session created with a superseded credential version', async () => {
+  const refreshAccessToken = createRefreshAccessToken({
+    userRepository: createUserRepository({
+      id: 'parent-1',
+      status: 'active',
+      credentialVersion: 2,
+    }),
+    sessionRepository: {
+      findActiveByTokenHash: async () => ({
+        id: 'session-1',
+        userId: 'parent-1',
+        credentialVersion: 1,
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+    },
+    accessTokens: { issue: async () => assert.fail('Superseded session received an access token') },
+    refreshTokens: { hash: (token) => `hash:${token}` },
+  });
+
+  await assert.rejects(
+    refreshAccessToken({ refreshToken: 'superseded-refresh-token' }),
+    (error) => error instanceof AuthError && error.code === 'INVALID_REFRESH_TOKEN',
+  );
+});
+
 test('logout revokes only the matching refresh-token session', async () => {
   let hashSeen;
   const logoutUser = createLogoutUser({
@@ -317,10 +375,16 @@ test('password change verifies the current password, updates the hash, and revok
         passwordHash: 'hash:old-password',
         status: 'active',
         mustChangePassword: true,
+        credentialVersion: 0,
       }),
       updatePassword: async (userId, passwordHash) => {
         updateCalls.push({ userId, passwordHash });
-        return { id: userId, passwordHash, mustChangePassword: false };
+        return {
+          id: userId,
+          passwordHash,
+          mustChangePassword: false,
+          credentialVersion: 1,
+        };
       },
     },
     passwordHasher: {
@@ -346,7 +410,11 @@ test('password change verifies the current password, updates the hash, and revok
     revokedSessionCount: 2,
   });
   assert.deepEqual(updateCalls, [{ userId: 'parent-1', passwordHash: 'hash:new-synthetic-password' }]);
-  assert.deepEqual(revokeCalls, [{ userId: 'parent-1', currentSessionId: 'session-1' }]);
+  assert.deepEqual(revokeCalls, [{
+    userId: 'parent-1',
+    currentSessionId: 'session-1',
+    credentialVersion: 1,
+  }]);
 });
 
 test('password change rejects an incorrect current password and password reuse', async () => {

@@ -19,6 +19,7 @@ const userSchema = new mongoose.Schema(
       ],
     },
     passwordHash: { type: String, required: true, select: false },
+    credentialVersion: { type: Number, required: true, min: 0, default: 0 },
     role: {
       type: String,
       required: true,
@@ -46,7 +47,7 @@ userSchema.index(
 userSchema.index({ role: 1, status: 1 }, { name: 'idx_users_role_status' });
 
 configureSerialization(userSchema, {
-  omitFields: ['passwordHash', 'phoneNumber'],
+  omitFields: ['passwordHash', 'phoneNumber', 'credentialVersion'],
 });
 
 const User =

@@ -9,6 +9,7 @@ const userDocument = () => ({
   fullName: 'Parent Example',
   phoneNumber: '+251911111111',
   passwordHash: 'synthetic-argon2-hash',
+  credentialVersion: 3,
   role: 'parent',
   status: 'active',
   mustChangePassword: true,
@@ -46,6 +47,7 @@ test('user repository selects credential fields only for credential lookup', asy
 
   assert.deepEqual(selections, ['+phoneNumber +passwordHash']);
   assert.equal(credentials.passwordHash, 'synthetic-argon2-hash');
+  assert.equal(credentials.credentialVersion, 3);
   assert.equal(publicUser.passwordHash, undefined);
   assert.equal(publicUser.phoneNumber, undefined);
 });
@@ -67,10 +69,12 @@ test('password credential lookup selects only the hash and password update clear
 
   const credentials = await userRepository.findPasswordCredentials('synthetic-user-id');
   assert.equal(credentials.passwordHash, 'synthetic-argon2-hash');
+  assert.equal(credentials.credentialVersion, 3);
   assert.deepEqual(selections, ['+passwordHash']);
 
   const updated = await userRepository.updatePassword('synthetic-user-id', 'new-argon2-hash');
   assert.equal(document.passwordHash, 'new-argon2-hash');
+  assert.equal(document.credentialVersion, 4);
   assert.equal(document.mustChangePassword, false);
   assert.equal(document.saved, true);
   assert.equal(updated.passwordHash, undefined);
@@ -87,6 +91,7 @@ test('session repository queries active, unexpired hashed sessions without retur
         userId: { toString: () => 'synthetic-user-id' },
         refreshTokenHash: 'a'.repeat(64),
         clientType: 'mobile',
+        credentialVersion: 3,
         expiresAt: new Date('2027-01-19T00:00:00.000Z'),
         revokedAt: null,
       });
@@ -102,9 +107,10 @@ test('session repository queries active, unexpired hashed sessions without retur
     expiresAt: { $gt: now },
   });
   assert.equal(Object.hasOwn(session, 'refreshTokenHash'), false);
+  assert.equal(session.credentialVersion, 3);
 });
 
-test('session repository can revoke one, every, or all-other session records', async () => {
+test('session repository can update credential versions and revoke sessions', async () => {
   const updates = [];
   const AuthenticationSession = {
     async updateOne(filter, update) {
@@ -120,13 +126,20 @@ test('session repository can revoke one, every, or all-other session records', a
   const revokedAt = new Date('2026-12-20T00:00:00.000Z');
 
   assert.equal(await repository.revokeByTokenHash('a'.repeat(64), revokedAt), 1);
+  assert.equal(
+    await repository.updateCredentialVersion('synthetic-session-id', 'synthetic-user-id', 4),
+    1,
+  );
   assert.equal(await repository.revokeAllForUser('synthetic-user-id', revokedAt), 2);
   assert.equal(
     await repository.revokeOthersForUser('synthetic-user-id', 'synthetic-session-id', revokedAt),
     2,
   );
   assert.equal(updates[0].filter.refreshTokenHash, 'a'.repeat(64));
+  assert.equal(updates[1].filter._id, 'synthetic-session-id');
   assert.equal(updates[1].filter.userId, 'synthetic-user-id');
-  assert.deepEqual(updates[2].filter._id, { $ne: 'synthetic-session-id' });
-  assert.equal(updates[2].update.$set.revokedAt, revokedAt);
+  assert.equal(updates[1].update.$set.credentialVersion, 4);
+  assert.equal(updates[2].filter.userId, 'synthetic-user-id');
+  assert.deepEqual(updates[3].filter._id, { $ne: 'synthetic-session-id' });
+  assert.equal(updates[3].update.$set.revokedAt, revokedAt);
 });

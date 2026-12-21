@@ -73,6 +73,18 @@ test('authentication rejects a revoked session and loads the current account rol
   });
 });
 
+test('authentication rejects a session from a superseded credential version', async () => {
+  const result = await invoke(
+    createAuthenticateMiddleware({
+      user: { ...activeUser, credentialVersion: 2 },
+      session: { ...activeSession, credentialVersion: 1 },
+    })(),
+  );
+
+  assert.equal(getAuthErrorHttpStatus(result.error), 401);
+  assert.equal(result.error.code, 'AUTHENTICATION_REQUIRED');
+});
+
 test('authentication blocks suspended and deactivated accounts immediately', async () => {
   for (const status of ['suspended', 'deactivated']) {
     const result = await invoke(

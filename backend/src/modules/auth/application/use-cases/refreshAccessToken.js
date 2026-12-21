@@ -49,6 +49,13 @@ export default function createRefreshAccessToken({
       });
     }
 
+    if ((session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)) {
+      throw new AuthError({
+        code: 'INVALID_REFRESH_TOKEN',
+        message: 'A valid refresh token is required.',
+      });
+    }
+
     const accessToken = await accessTokens.issue({
       userId: user.id,
       role: user.role,

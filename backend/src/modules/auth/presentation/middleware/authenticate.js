@@ -41,6 +41,10 @@ export default function createAuthenticate({
       const user = await userRepository.findById(claims.userId);
       if (!user) return next(unauthorized());
 
+      if ((session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)) {
+        return next(unauthorized());
+      }
+
       if (user.status !== 'active') {
         return next(
           new AuthError({

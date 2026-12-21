@@ -13,6 +13,7 @@ const authenticationSessionSchema = new Schema(
       select: false,
       match: [refreshTokenHashPattern, 'Refresh token hash is invalid.'],
     },
+    credentialVersion: { type: Number, required: true, min: 0, default: 0 },
     clientType: {
       type: String,
       required: true,
@@ -34,7 +35,7 @@ authenticationSessionSchema.index(
 );
 
 configureSerialization(authenticationSessionSchema, {
-  omitFields: ['refreshTokenHash'],
+  omitFields: ['refreshTokenHash', 'credentialVersion'],
 });
 
 const AuthenticationSession =
