@@ -7,7 +7,6 @@ import { validateTutorProfileCreate } from '../../src/modules/tutors/presentatio
 test('TutorProfile creation accepts an empty object and schema-backed editable fields', () => {
   const empty = {};
   const profile = {
-    picture: 'private-picture-key',
     category: 'QualifiedTeacher',
     education: 'BEd',
     institution: 'Jimma University',
@@ -29,6 +28,7 @@ test('TutorProfile creation accepts an empty object and schema-backed editable f
 });
 
 for (const field of [
+  'picture',
   'userId',
   'approvalStatus',
   'credentialStatus',

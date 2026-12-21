@@ -1,5 +1,4 @@
 export const tutorProfileEditableFields = [
-  'picture',
   'category',
   'education',
   'institution',

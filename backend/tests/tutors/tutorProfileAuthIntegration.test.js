@@ -314,7 +314,6 @@ test('real B2 HTTP integration: POST creates an empty profile as Draft for the a
 
 test('real B2 HTTP integration: POST accepts supported profile data and keeps optional omissions unset', async () => {
   const { response, body } = await sendRequest('POST', tokens.owner, {
-    picture: 'private-picture-key',
     category: 'QualifiedTeacher',
     experienceYears: 2,
     subjects: ['Mathematics'],
@@ -325,7 +324,6 @@ test('real B2 HTTP integration: POST accepts supported profile data and keeps op
   assert.deepEqual(body.data, {
     approvalStatus: 'Draft',
     credentialStatus: 'None',
-    picture: 'private-picture-key',
     category: 'QualifiedTeacher',
     experienceYears: 2,
     subjects: ['Mathematics'],
@@ -333,6 +331,18 @@ test('real B2 HTTP integration: POST accepts supported profile data and keeps op
   });
   assert.equal('education' in body.data, false);
   assert.equal('userId' in body.data, false);
+});
+
+test('real B2 HTTP integration: POST rejects an unvalidated picture reference', async () => {
+  const { response, body } = await sendRequest('POST', tokens.owner, {
+    picture: 'unvalidated-picture-reference',
+  });
+
+  assert.equal(response.status, 400);
+  assertErrorEnvelope(body, 'VALIDATION_FAILED', 'Validation failed.', [
+    { field: 'picture', message: 'This field is not accepted.' },
+  ]);
+  assert.equal(tutorProfileModel.getByUserId('65b000000000000000000001'), null);
 });
 
 test('real B2 HTTP integration: POST rejects a client-supplied owner ID', async () => {

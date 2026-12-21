@@ -72,6 +72,7 @@ test('TutorProfile GET queries by authenticated user and returns an allow-listed
   const service = createTutorProfileService({ TutorProfile: model });
   await model.create({
     userId: 'authenticated-user',
+    picture: 'unvalidated-picture-reference',
     category: 'QualifiedTeacher',
     subjects: ['Mathematics'],
     approvalStatus: 'Submitted',
@@ -92,6 +93,7 @@ test('TutorProfile GET queries by authenticated user and returns an allow-listed
   const profile = await service.getOwnProfile('authenticated-user');
 
   assert.equal(model.lastQueryUserId, 'authenticated-user');
+  assert.equal(profile.picture, undefined);
   assert.deepEqual(profile, {
     approvalStatus: 'Submitted',
     credentialStatus: 'Pending',
