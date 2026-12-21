@@ -18,6 +18,32 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
+  if (err?.name === "TutorProfileError") {
+    return res.status(err.statusCode).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+      ...(err.errors ? { errors: err.errors } : {}),
+    });
+  }
+
+  if (err?.name === "ValidationError" || err?.name === "CastError") {
+    return res.status(400).json({
+      success: false,
+      code: "VALIDATION_FAILED",
+      message: "Validation failed.",
+      ...(err.errors ? { errors: Object.entries(err.errors).map(([field, issue]) => ({ field, message: issue.message })) } : {}),
+    });
+  }
+
+  if (err?.code === 11000) {
+    return res.status(409).json({
+      success: false,
+      code: "RESOURCE_CONFLICT",
+      message: "A resource with these details already exists.",
+    });
+  }
+
   if (err.message === "Origin not allowed by CORS") {
     return res.status(403).json({
       status: "error",
@@ -61,6 +87,7 @@ export const createApp = ({
   isDatabaseConnected,
   readinessState,
   authModule,
+  tutorModule,
   adminDashboardOrigin,
   trustProxyHops = 0,
 }) => {
@@ -114,6 +141,10 @@ export const createApp = ({
 
   app.use("/api/v1/auth", authModule.authRoutes);
   app.use("/api/v1/users", authModule.userAccountRoutes);
+  if (tutorModule?.tutorRoutes && tutorModule?.adminTutorRoutes) {
+    app.use("/api/v1/tutors", tutorModule.tutorRoutes);
+    app.use("/api/v1/admin/tutors", tutorModule.adminTutorRoutes);
+  }
 
   // Handle unknown routes
   app.use((req, res) => {

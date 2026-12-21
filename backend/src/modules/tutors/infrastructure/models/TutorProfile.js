@@ -83,6 +83,7 @@ const tutorProfileSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     picture: String,
+    fullName: { type: String, trim: true },
     category: { type: String, enum: tutorCategories },
     education: String,
     institution: String,

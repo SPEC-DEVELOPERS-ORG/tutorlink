@@ -1,6 +1,7 @@
 import createApp from "./app.js";
 import config from "./config/env.js";
 import createAuthModule from "./modules/auth/index.js";
+import createTutorModule from "./modules/tutors/index.js";
 
 import {
   connectDatabase,
@@ -30,6 +31,10 @@ const app = createApp({
   isDatabaseConnected,
   readinessState,
   authModule,
+  tutorModule: createTutorModule({
+    authenticate: authModule.authenticate,
+    authorizeRoles: authModule.authorizeRoles,
+  }),
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });
