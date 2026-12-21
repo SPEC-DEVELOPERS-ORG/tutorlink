@@ -30,6 +30,7 @@ export function AuthProvider({ children }) {
       const token = await authStorage.getAccessToken();
       if (!token) {
         setUser(null);
+        setMustChangePassword(false);
         return;
       }
       const res = await authApi.getMe();
