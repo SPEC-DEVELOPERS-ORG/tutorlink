@@ -1,12 +1,12 @@
 import { isValidEthiopianPhone, normalizePhoneInput } from './phone';
 
-export function validateLoginForm(phone, password) {
+export function validateLoginForm(phoneNumber, password) {
   const errors = {};
-  const cleaned = normalizePhoneInput(phone);
+  const cleaned = normalizePhoneInput(phoneNumber);
   if (!cleaned) {
-    errors.phone = 'Phone number is required.';
+    errors.phoneNumber = 'Phone number is required.';
   } else if (!isValidEthiopianPhone(cleaned)) {
-    errors.phone = 'Enter a valid Ethiopian phone number (e.g., 0911223344).';
+    errors.phoneNumber = 'Enter a valid Ethiopian phone number (e.g., 0911223344).';
   }
 
   if (!password) {
@@ -17,16 +17,16 @@ export function validateLoginForm(phone, password) {
   return errors;
 }
 
-export function validateRegisterForm({ fullName, phone, password, confirmPassword }) {
+export function validateRegisterForm({ fullName, phoneNumber, password, confirmPassword }) {
   const errors = {};
   if ((fullName || '').trim().length < 2) {
     errors.fullName = 'Full name must be at least 2 characters.';
   }
-  const cleaned = normalizePhoneInput(phone);
+  const cleaned = normalizePhoneInput(phoneNumber);
   if (!cleaned) {
-    errors.phone = 'Phone number is required.';
+    errors.phoneNumber = 'Phone number is required.';
   } else if (!isValidEthiopianPhone(cleaned)) {
-    errors.phone = 'Enter a valid Ethiopian phone number (e.g., 0911223344).';
+    errors.phoneNumber = 'Enter a valid Ethiopian phone number (e.g., 0911223344).';
   }
   if (!password || password.length < 6) {
     errors.password = 'Password must be at least 6 characters.';
@@ -34,6 +34,22 @@ export function validateRegisterForm({ fullName, phone, password, confirmPasswor
   if (password !== confirmPassword) {
     errors.confirmPassword = 'Passwords do not match.';
   }
+  return errors;
+}
+
+export function validateRegisterAcknowledgments(role, acknowledgments) {
+  const errors = {};
+
+  const requiredParent = ['termsAccepted', 'privacyAccepted', 'learnerDataConsent'];
+  const requiredTutor = ['termsAccepted', 'privacyAccepted', 'conductAccepted', 'ageConfirmed'];
+  const required = role === 'tutor' ? requiredTutor : requiredParent;
+
+  required.forEach((field) => {
+    if (!acknowledgments[field]) {
+      errors[field] = `You must accept ${field.replace(/([A-Z])/g, ' $1').toLowerCase()}.`;
+    }
+  });
+
   return errors;
 }
 
