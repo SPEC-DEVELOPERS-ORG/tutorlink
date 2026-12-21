@@ -39,6 +39,16 @@ export function AuthProvider({ children }) {
     return currentUser;
   }, [clearSession]);
 
+  const refreshAdministrator = useCallback(async () => {
+    const currentUser = await getCurrentAdministrator();
+    if (currentUser?.role !== 'admin') {
+      clearSession();
+      throw new Error('This account is not authorized to access the administrator dashboard.');
+    }
+    setAdministrator(currentUser);
+    return currentUser;
+  }, [clearSession]);
+
   const logout = useCallback(async () => {
     try {
       await logoutAdministrator();
@@ -92,7 +102,8 @@ export function AuthProvider({ children }) {
     isAuthenticated: Boolean(administrator),
     login,
     logout,
-  }), [administrator, loading, login, logout]);
+    refreshAdministrator,
+  }), [administrator, loading, login, logout, refreshAdministrator]);
 
   return (
     <AuthContext.Provider value={value}>
