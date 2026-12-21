@@ -1,9 +1,9 @@
 import TutorProfileError from '../domain/TutorProfileError.js';
 
 export const materialFields = Object.freeze([
-  'category', 'education', 'institution', 'picture', 'fullName', 'supportingDocuments',
+  'category', 'education', 'institution', 'picture', 'fullName',
 ]);
-export const credentialFields = new Set(['category', 'education', 'institution', 'supportingDocuments']);
+export const credentialFields = new Set(['category', 'education', 'institution']);
 export const editableFields = Object.freeze([
   ...materialFields,
   'experienceYears', 'gender', 'description', 'subjects', 'gradeLevels', 'languages',
@@ -20,7 +20,7 @@ export function validateProfileInput(input, { partial = false } = {}) {
   const unknown = Object.keys(input).filter((key) => !editableFields.includes(key));
   if (unknown.length) throw new TutorProfileError({ code: 'VALIDATION_FAILED', message: 'Unsupported profile fields.', errors: unknown.map((field) => ({ field, message: 'This field is not accepted.' })) });
   if (!partial) {
-    const missing = requiredFields.filter((field) => input[field] === undefined || input[field] === null);
+    const missing = requiredFields.filter((field) => input[field] === undefined || input[field] === null || (typeof input[field] === 'string' && input[field].trim() === ''));
     if (missing.length) throw new TutorProfileError({ code: 'VALIDATION_FAILED', message: 'Required profile fields are missing.', errors: missing.map((field) => ({ field, message: 'This field is required.' })) });
   }
   for (const field of ['subjects', 'gradeLevels', 'languages', 'serviceAreas', 'availability']) {
@@ -42,7 +42,7 @@ export function profileSnapshot(profile) {
 }
 
 export function validateForSubmission(profile, hasDocuments) {
-  const errors = requiredFields.filter((field) => profile[field] === undefined || profile[field] === null || (Array.isArray(profile[field]) && !profile[field].length));
+  const errors = requiredFields.filter((field) => profile[field] === undefined || profile[field] === null || (typeof profile[field] === 'string' && profile[field].trim() === '') || (Array.isArray(profile[field]) && !profile[field].length));
   if (!hasDocuments) errors.push('supportingDocuments');
   if (errors.length) throw new TutorProfileError({ code: 'PROFILE_INCOMPLETE', message: 'Complete required profile information and submit at least one supporting document.', errors: errors.map((field) => ({ field, message: 'This field is required before submission.' })) });
 }

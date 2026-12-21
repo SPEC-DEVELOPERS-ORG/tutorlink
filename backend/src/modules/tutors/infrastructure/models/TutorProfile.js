@@ -83,7 +83,6 @@ const tutorProfileSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     picture: String,
-    fullName: { type: String, trim: true },
     category: { type: String, enum: tutorCategories },
     education: String,
     institution: String,
@@ -138,13 +137,7 @@ const tutorProfileSchema = new Schema(
         message: 'Published profile must be an object.',
       },
     },
-    pendingRevision: {
-      type: Schema.Types.Mixed,
-      validate: {
-        validator: isOptionalObject,
-        message: 'Pending revision must be an object.',
-      },
-    },
+    currentRevisionId: { type: Schema.Types.ObjectId, ref: 'ProfileRevision' },
   },
   { timestamps: true, optimisticConcurrency: true },
 );
