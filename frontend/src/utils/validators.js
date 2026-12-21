@@ -31,7 +31,9 @@ export function validateRegisterForm({ fullName, phoneNumber, password, confirmP
   if (!password || password.length < 6) {
     errors.password = 'Password must be at least 6 characters.';
   }
-  if (password !== confirmPassword) {
+  if (!confirmPassword) {
+    errors.confirmPassword = 'Confirm your password.';
+  } else if (password !== confirmPassword) {
     errors.confirmPassword = 'Passwords do not match.';
   }
   return errors;
