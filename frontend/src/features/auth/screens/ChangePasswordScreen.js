@@ -9,13 +9,23 @@ import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
 
 export function ChangePasswordScreen({ navigation }) {
-  const { changePassword } = useAuth();
+  const { changePassword, logout, mustChangePassword } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [feedback, setFeedback] = useState({ tone: '', text: '' });
   const [loading, setLoading] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await logout();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   const handleSave = async () => {
     const validation = validateChangePassword({ currentPassword, newPassword, confirmPassword });
@@ -84,7 +94,16 @@ export function ChangePasswordScreen({ navigation }) {
         />
 
         <AppButton title="Update Password" loading={loading} onPress={() => void handleSave()} />
-        <AppButton title="Back" variant="secondary" onPress={() => navigation.goBack()} />
+        {mustChangePassword ? (
+          <AppButton
+            title="Sign Out"
+            variant="danger"
+            loading={signingOut}
+            onPress={() => void handleSignOut()}
+          />
+        ) : (
+          <AppButton title="Back" variant="secondary" onPress={() => navigation.goBack()} />
+        )}
       </Card>
     </ScreenContainer>
   );
