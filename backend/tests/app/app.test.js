@@ -2,6 +2,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createApp, handleAppError } from "../../src/app.js";
 import createAuthModule from "../../src/modules/auth/index.js";
+import createParentProfileModule from "../../src/modules/parents/index.js";
 
 let server;
 let baseUrl;
@@ -27,11 +28,16 @@ const authModule = createAuthModule({
     },
   },
 });
+const parentProfileModule = createParentProfileModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+});
 
 const app = createApp({
   isDatabaseConnected: () => databaseConnected,
   readinessState,
   authModule,
+  parentProfileRoutes: parentProfileModule.routes,
   adminDashboardOrigin,
   trustProxyHops: 1,
 });
@@ -111,6 +117,29 @@ test("unknown routes return 404", async () => {
   assert.equal(response.status, 404);
   assert.equal(body.status, "error");
   assert.equal(body.message, "Route /unknown-route not found");
+});
+
+test("ParentProfile routes are required and mounted with B2 authentication", async () => {
+  assert.throws(
+    () => createApp({
+      isDatabaseConnected: () => databaseConnected,
+      readinessState,
+      authModule,
+      adminDashboardOrigin,
+      trustProxyHops: 1,
+    }),
+    /ParentProfile routes must be provided/,
+  );
+
+  const response = await fetch(`${baseUrl}/api/v1/parents/me`);
+  const body = await response.json();
+
+  assert.equal(response.status, 401);
+  assert.deepEqual(body, {
+    success: false,
+    code: "AUTHENTICATION_REQUIRED",
+    message: "A valid access token is required.",
+  });
 });
 
 test("auth routers are mounted under the versioned API and map validation errors", async () => {

@@ -1,6 +1,7 @@
 import createApp from "./app.js";
 import config from "./config/env.js";
 import createAuthModule from "./modules/auth/index.js";
+import createParentProfileModule from "./modules/parents/index.js";
 
 import {
   connectDatabase,
@@ -26,10 +27,15 @@ const authModule = createAuthModule({
     rateLimits: config.auth.rateLimits,
   },
 });
+const parentProfileModule = createParentProfileModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+});
 const app = createApp({
   isDatabaseConnected,
   readinessState,
   authModule,
+  parentProfileRoutes: parentProfileModule.routes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });

@@ -79,6 +79,11 @@ export const createApp = ({
       "The authentication module must be provided to the application.",
     );
   }
+  if (typeof parentProfileRoutes !== "function") {
+    throw new TypeError(
+      "The ParentProfile routes must be provided to the application.",
+    );
+  }
   if (
     !Number.isSafeInteger(trustProxyHops) ||
     trustProxyHops < 0 ||
@@ -125,9 +130,7 @@ export const createApp = ({
   app.use("/api/v1/auth", authModule.authRoutes);
   app.use("/api/v1/users", authModule.userAccountRoutes);
 
-  if (parentProfileRoutes) {
-    app.use("/api/v1/parents", parentProfileRoutes);
-  }
+  app.use("/api/v1/parents", parentProfileRoutes);
 
   // Handle unknown routes
   app.use((req, res) => {
