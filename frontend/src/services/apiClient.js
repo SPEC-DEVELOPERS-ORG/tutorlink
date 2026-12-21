@@ -39,16 +39,17 @@ export async function apiRequest(path, options = {}) {
 
   try {
     const token = skipAuth ? null : await authStorage.getAccessToken();
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
     const response = await fetch(buildUrl(path, query), {
       ...rest,
       signal: controller.signal,
       headers: {
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined && !multipart ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         Accept: 'application/json',
         ...headers,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (multipart ? body : JSON.stringify(body)) : undefined,
     });
 
     const contentType = response.headers.get('content-type') || '';
