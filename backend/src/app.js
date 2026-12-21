@@ -1,10 +1,21 @@
 import express from "express";
 import helmet from "helmet";
-import corsMiddleware from "./config/cors.js";
+import createCorsMiddleware from "./config/cors.js";
+import { toAuthHttpError } from "./modules/auth/presentation/errors/authErrorHttpStatus.js";
 
 export const handleAppError = (err, req, res, next) => {
   if (res.headersSent) {
     return next(err);
+  }
+
+  if (err?.name === "AuthError") {
+    const authError = toAuthHttpError(err);
+    return res.status(authError.statusCode).json({
+      success: false,
+      code: authError.code,
+      message: authError.message,
+      ...(authError.errors ? { errors: authError.errors } : {}),
+    });
   }
 
   if (err.message === "Origin not allowed by CORS") {
@@ -38,7 +49,7 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
-  console.error(err);
+  console.error("Unhandled request error");
 
   return res.status(500).json({
     status: "error",
@@ -49,14 +60,31 @@ export const handleAppError = (err, req, res, next) => {
 export const createApp = ({
   isDatabaseConnected,
   readinessState,
+  authModule,
+  adminDashboardOrigin,
+  trustProxyHops = 0,
 }) => {
+  if (!authModule?.authRoutes || !authModule?.userAccountRoutes) {
+    throw new TypeError(
+      "The authentication module must be provided to the application.",
+    );
+  }
+  if (
+    !Number.isSafeInteger(trustProxyHops) ||
+    trustProxyHops < 0 ||
+    trustProxyHops > 10
+  ) {
+    throw new TypeError("TRUST_PROXY_HOPS must be an integer between 0 and 10.");
+  }
+
   const app = express();
+  app.set("trust proxy", trustProxyHops);
 
   // Security headers
   app.use(helmet());
 
   // Cross-Origin Resource Sharing
-  app.use(corsMiddleware);
+  app.use(createCorsMiddleware({ adminDashboardOrigin }));
 
   // Parse incoming JSON requests
   app.use(express.json({ limit: "10kb" }));
@@ -83,6 +111,9 @@ export const createApp = ({
       message: "TutorLink backend is ready",
     });
   });
+
+  app.use("/api/v1/auth", authModule.authRoutes);
+  app.use("/api/v1/users", authModule.userAccountRoutes);
 
   // Handle unknown routes
   app.use((req, res) => {
