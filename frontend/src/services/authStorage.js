@@ -48,15 +48,16 @@ export const authStorage = {
         if (typeof window !== 'undefined' && window.sessionStorage) {
           window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
         }
+        return true;
       } catch {
-        // Ignore
+        return false;
       }
-      return;
     }
     try {
       await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY);
+      return true;
     } catch {
-      // Ignore
+      return false;
     }
   },
 };
