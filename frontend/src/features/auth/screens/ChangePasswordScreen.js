@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { authApi } from '../services/authApi';
+import { useAuth } from '../../../context/AuthContext';
 import { validateChangePassword } from '../../../utils/validators';
 import { tokens } from '../../../theme/tokens';
 import { ScreenContainer } from '../../../components/ScreenContainer';
@@ -9,6 +10,7 @@ import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
 
 export function ChangePasswordScreen({ navigation }) {
+  const { refreshUser } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -25,6 +27,7 @@ export function ChangePasswordScreen({ navigation }) {
     setLoading(true);
     try {
       await authApi.changePassword({ currentPassword, newPassword });
+      await refreshUser();
       setFeedback({ tone: 'success', text: 'Password updated successfully.' });
       setCurrentPassword('');
       setNewPassword('');
