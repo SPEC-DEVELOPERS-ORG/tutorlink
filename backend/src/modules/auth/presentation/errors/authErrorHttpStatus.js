@@ -31,8 +31,17 @@ export function toAuthHttpError(error) {
     };
   }
 
+  const statusCode = getAuthErrorHttpStatus(error);
+  if (statusCode === 500) {
+    return {
+      statusCode: 500,
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'An unexpected error occurred.',
+    };
+  }
+
   const response = {
-    statusCode: getAuthErrorHttpStatus(error),
+    statusCode,
     code: error.code,
     message: error.message,
   };

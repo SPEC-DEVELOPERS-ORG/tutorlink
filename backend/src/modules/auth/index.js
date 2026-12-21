@@ -83,14 +83,20 @@ export default function createAuthModule({ config, models = {} }) {
   if (!['strict', 'lax', 'none'].includes(normalizedSameSite)) {
     throw new TypeError('The refresh-cookie SameSite policy is invalid.');
   }
-  if (settings.refreshCookieSecure != null && typeof settings.refreshCookieSecure !== 'boolean') {
+  if (
+    settings.refreshCookieSecure != null &&
+    typeof settings.refreshCookieSecure !== 'boolean'
+  ) {
     throw new TypeError('The refresh-cookie Secure setting must be boolean.');
+  }
+  if (settings.refreshCookieSecure === false) {
+    throw new TypeError('Dashboard refresh cookies must always be Secure.');
   }
   if (normalizedSameSite === 'none' && settings.refreshCookieSecure === false) {
     throw new TypeError('SameSite=None refresh cookies must be Secure.');
   }
-  if (typeof settings.revokePasswordChangeSessions !== 'function') {
-    throw new TypeError('Password-change session revocation behavior must be configured.');
+  if (!['all', 'others'].includes(settings.passwordChangeSessionScope)) {
+    throw new TypeError('Password-change session revocation scope must be configured as all or others.');
   }
 
   const refreshCookie = {
@@ -133,10 +139,14 @@ export default function createAuthModule({ config, models = {} }) {
   });
   const logoutUser = createLogoutUser({ sessionRepository, refreshTokens });
   const getCurrentUser = createGetCurrentUser({ userRepository });
+  const revokePasswordChangeSessions = ({ userId, currentSessionId }) =>
+    settings.passwordChangeSessionScope === 'all'
+      ? sessionRepository.revokeAllForUser(userId)
+      : sessionRepository.revokeOthersForUser(userId, currentSessionId);
   const changeOwnPassword = createChangeOwnPassword({
     userRepository,
     passwordHasher,
-    revokeSessions: settings.revokePasswordChangeSessions,
+    revokeSessions: revokePasswordChangeSessions,
   });
   const revokeUserSessions = createRevokeUserSessions({ sessionRepository });
   const authenticate = createAuthenticate({
