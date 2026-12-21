@@ -26,6 +26,12 @@ const TUTOR_ACKNOWLEDGMENTS = [
   { key: 'ageConfirmed', label: 'I confirm I am at least 18 years old.' },
 ];
 
+const DOCUMENT_VERSIONS = {
+  termsVersion: '1.0',
+  privacyNoticeVersion: '1.0',
+  tutorCodeOfConductVersion: '1.0',
+};
+
 export function RegisterScreen({ navigation }) {
   const { register } = useAuth();
   const [role, setRole] = useState('parent');
@@ -55,16 +61,19 @@ export function RegisterScreen({ navigation }) {
 
     setLoading(true);
     try {
+      const acceptedAt = new Date().toISOString();
       await register({
         fullName: fullName.trim(),
         phoneNumber: normalizePhoneInput(phoneNumber),
         password,
         role,
         neighborhood: neighborhood || undefined,
+        ...DOCUMENT_VERSIONS,
+        acceptedAt,
         acknowledgments: Object.fromEntries(
           Object.entries(acknowledgments).map(([key, accepted]) => [
             key,
-            accepted ? new Date().toISOString() : null,
+            accepted ? acceptedAt : null,
           ])
         ),
       });
