@@ -4,7 +4,7 @@ import {
   FileCheck2,
   LayoutDashboard,
   MessageSquareWarning,
-  ShieldUser,
+  ShieldCheck,
   Star,
   Users,
 } from 'lucide-react';
@@ -15,7 +15,7 @@ import { en } from '../../i18n/en';
 const items = [
   { to: ADMIN_ROUTES.OVERVIEW, label: en.nav.overview, icon: LayoutDashboard, end: true },
   { to: ADMIN_ROUTES.USERS, label: en.nav.users, icon: Users },
-  { to: ADMIN_ROUTES.TUTOR_PROFILES, label: en.nav.tutorProfiles, icon: ShieldUser },
+  { to: ADMIN_ROUTES.TUTOR_PROFILES, label: en.nav.tutorProfiles, icon: ShieldCheck },
   { to: ADMIN_ROUTES.DOCUMENTS, label: en.nav.documents, icon: FileCheck2 },
   { to: ADMIN_ROUTES.REPORTS, label: en.nav.reports, icon: MessageSquareWarning },
   { to: ADMIN_ROUTES.REVIEWS, label: en.nav.reviews, icon: Star },
