@@ -4,7 +4,7 @@ import { tokens } from '../theme/tokens';
 export function ChipSelector({ label, options, selected = [], multi = true, onChange, error }) {
   const toggleOption = (option) => {
     if (!multi) {
-      onChange(selected.includes(option) ? [] : [option]);
+      onChange([option]);
       return;
     }
     if (selected.includes(option)) {
