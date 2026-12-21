@@ -38,27 +38,93 @@ export async function apiRequest(path, options = {}) {
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
 
   try {
-    const token = skipAuth ? null : await authStorage.getAccessToken();
-    const response = await fetch(buildUrl(path, query), {
+    const originalToken = skipAuth ? null : await authStorage.getAccessToken();
+    let token = originalToken;
+    let response = await fetch(buildUrl(path, query), {
       ...rest,
       signal: controller.signal,
       headers: {
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'x-client-type': 'mobile',
         Accept: 'application/json',
         ...headers,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
 
-    const contentType = response.headers.get('content-type') || '';
-    const payload = contentType.includes('application/json')
+    let contentType = response.headers.get('content-type') || '';
+    let payload = contentType.includes('application/json')
       ? await response.json().catch(() => null)
       : null;
 
+    if (
+      response.status === 401 &&
+      !skipAuth &&
+      !skipUnauthorizedRedirect &&
+      unauthorizedHandler
+    ) {
+      const refreshToken = await authStorage.getRefreshToken();
+      if (refreshToken) {
+        try {
+          const refreshResponse = await fetch(buildUrl('/auth/refresh'), {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-client-type': 'mobile',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ refreshToken }),
+          });
+          const refreshContentType = refreshResponse.headers.get('content-type') || '';
+          const refreshPayload = refreshContentType.includes('application/json')
+            ? await refreshResponse.json().catch(() => null)
+            : null;
+
+          if (refreshResponse.ok) {
+            const session = refreshPayload?.data ?? refreshPayload;
+            if (session?.accessToken) {
+              await authStorage.setAccessToken(session.accessToken);
+              if (session.refreshToken) {
+                await authStorage.setRefreshToken(session.refreshToken);
+              }
+              token = session.accessToken;
+              response = await fetch(buildUrl(path, query), {
+                ...rest,
+                signal: controller.signal,
+                headers: {
+                  ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+                  Authorization: `Bearer ${token}`,
+                  'x-client-type': 'mobile',
+                  Accept: 'application/json',
+                  ...headers,
+                },
+                body: body !== undefined ? JSON.stringify(body) : undefined,
+              });
+              contentType = response.headers.get('content-type') || '';
+              payload = contentType.includes('application/json')
+                ? await response.json().catch(() => null)
+                : null;
+            }
+          } else if (refreshResponse.status === 401 || refreshResponse.status === 403) {
+            await authStorage.clearSession();
+            unauthorizedHandler(originalToken);
+          }
+        } catch (refreshError) {
+          if (!(refreshError instanceof TypeError) && refreshError?.name !== 'AbortError') {
+            // Preserve the stored session for transient refresh failures.
+          }
+        }
+      } else {
+        await authStorage.clearSession();
+        unauthorizedHandler(originalToken);
+      }
+    }
+
     if (!response.ok) {
       if (response.status === 401 && !skipUnauthorizedRedirect && unauthorizedHandler) {
-        unauthorizedHandler();
+        unauthorizedHandler(originalToken);
       }
 
       const message =
