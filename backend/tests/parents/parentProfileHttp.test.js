@@ -153,6 +153,8 @@ before(async () => {
     adminDashboardOrigin: 'https://dashboard.example.test',
     trustProxyHops: 0,
     parentProfileRoutes: parentProfileModule.routes,
+    // This adapter suite does not exercise TutorProfile; provide its required app router only.
+    tutorProfileRoutes: express.Router(),
   });
   server = app.listen(0);
   await new Promise((resolve, reject) => {

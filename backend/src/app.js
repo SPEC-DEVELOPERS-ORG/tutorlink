@@ -17,6 +17,15 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
+  if (err?.name === "TutorProfileError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+      ...(err.errors ? { errors: err.errors } : {}),
+    });
+  }
+
   if (err?.name === "AuthError") {
     const authError = toAuthHttpError(err);
     return res.status(authError.statusCode).json({
@@ -70,6 +79,7 @@ export const createApp = ({
   isDatabaseConnected,
   readinessState,
   parentProfileRoutes,
+  tutorProfileRoutes,
   authModule,
   adminDashboardOrigin,
   trustProxyHops = 0,
@@ -82,6 +92,11 @@ export const createApp = ({
   if (typeof parentProfileRoutes !== "function") {
     throw new TypeError(
       "The ParentProfile routes must be provided to the application.",
+    );
+  }
+  if (typeof tutorProfileRoutes !== "function") {
+    throw new TypeError(
+      "The TutorProfile routes must be provided to the application.",
     );
   }
   if (
@@ -131,6 +146,7 @@ export const createApp = ({
   app.use("/api/v1/users", authModule.userAccountRoutes);
 
   app.use("/api/v1/parents", parentProfileRoutes);
+  app.use("/api/v1/tutors", tutorProfileRoutes);
 
   // Handle unknown routes
   app.use((req, res) => {

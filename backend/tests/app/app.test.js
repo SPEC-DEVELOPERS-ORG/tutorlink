@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApp, handleAppError } from "../../src/app.js";
 import createAuthModule from "../../src/modules/auth/index.js";
 import createParentProfileModule from "../../src/modules/parents/index.js";
+import createTutorProfileModule from "../../src/modules/tutors/index.js";
 
 let server;
 let baseUrl;
@@ -32,12 +33,17 @@ const parentProfileModule = createParentProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
 });
+const tutorProfileModule = createTutorProfileModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+});
 
 const app = createApp({
   isDatabaseConnected: () => databaseConnected,
   readinessState,
   authModule,
   parentProfileRoutes: parentProfileModule.routes,
+  tutorProfileRoutes: tutorProfileModule.routes,
   adminDashboardOrigin,
   trustProxyHops: 1,
 });
@@ -119,7 +125,7 @@ test("unknown routes return 404", async () => {
   assert.equal(body.message, "Route /unknown-route not found");
 });
 
-test("ParentProfile routes are required and mounted with B2 authentication", async () => {
+test("profile routes are required and mounted with B2 authentication", async () => {
   assert.throws(
     () => createApp({
       isDatabaseConnected: () => databaseConnected,
@@ -130,12 +136,32 @@ test("ParentProfile routes are required and mounted with B2 authentication", asy
     }),
     /ParentProfile routes must be provided/,
   );
+  assert.throws(
+    () => createApp({
+      isDatabaseConnected: () => databaseConnected,
+      readinessState,
+      authModule,
+      parentProfileRoutes: parentProfileModule.routes,
+      adminDashboardOrigin,
+      trustProxyHops: 1,
+    }),
+    /TutorProfile routes must be provided/,
+  );
 
   const response = await fetch(`${baseUrl}/api/v1/parents/me`);
   const body = await response.json();
 
   assert.equal(response.status, 401);
   assert.deepEqual(body, {
+    success: false,
+    code: "AUTHENTICATION_REQUIRED",
+    message: "A valid access token is required.",
+  });
+
+  const tutorResponse = await fetch(`${baseUrl}/api/v1/tutors/me`);
+  const tutorBody = await tutorResponse.json();
+  assert.equal(tutorResponse.status, 401);
+  assert.deepEqual(tutorBody, {
     success: false,
     code: "AUTHENTICATION_REQUIRED",
     message: "A valid access token is required.",
