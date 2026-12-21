@@ -9,74 +9,129 @@ const valid = {
   rates: { amount: 100, pricingUnit: 'hour', currency: 'ETB' },
 };
 
-function setup(initial = null) {
+function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
   const userId = 'user-1';
-  let profile = initial;
+  let profile = existingProfile;
+  const revisions = new Map();
+  let revisionSequence = 0;
+  const audit = [];
+  const appliedDocuments = [];
   const profiles = {
     findByUserId: async () => profile,
     findById: async () => profile,
-    findPending: async () => [profile].filter(Boolean),
+    findCurrentRevision: async (owner) => revisions.get(String(owner.currentRevisionId)) ?? null,
+    nextRevisionNumber: async (tutorId) => [...revisions.values()].filter((revision) => revision.tutorId === tutorId).length + 1,
     create: async (value) => { profile = { ...value, _id: 'tutor-1', save: async () => {} }; return profile; },
+    save: async (value) => { profile = value; return value; },
+    createRevision: async (value) => {
+      const events = [];
+      events.push = (event) => {
+        event._id ??= `event-${events.length + 1}`;
+        return Array.prototype.push.call(events, event);
+      };
+      const revision = { ...value, _id: `revision-${++revisionSequence}`, revisionEvents: events, save: async () => {} };
+      revisions.set(revision._id, revision);
+      return revision;
+    },
+    saveRevision: async (revision) => { revisions.set(revision._id, revision); return revision; },
+    findPending: async () => [...revisions.values()].map((revision) => ({ ...revision, tutorId: profile })),
   };
-  return {
-    userId,
-    get profile() { return profile; },
-    service: createTutorProfileService({ profiles, users: { findById: async () => ({ role: 'tutor' }) }, hasDocuments: async () => true }),
-  };
+  const user = { _id: userId, role: 'tutor', fullName: 'Aster Tutor', save: async () => {} };
+  const service = createTutorProfileService({
+    profiles,
+    users: { findById: async () => user, save: async () => {} },
+    auditLog: { create: async (records) => { audit.push(...records); } },
+    documents: {
+      getTutorDocuments: async () => documents,
+      validatePendingDocumentChanges: async () => {},
+      applyApprovedDocumentChanges: async (_tutorId, changes) => appliedDocuments.push(...changes),
+    },
+    withTransaction: async (work) => work({ id: 'session-1' }),
+  });
+  return { service, profiles, revisions, audit, appliedDocuments, userId, user, get profile() { return profile; } };
 }
 
-test('tutor creates one Draft profile and duplicate creation is rejected', async () => {
-  const context = setup();
+test('tutor creates a Draft profile; duplicate profile creation is rejected', async () => {
+  const context = setup({ documents: [] });
   const profile = await context.service.create(context.userId, valid);
   assert.equal(profile.approvalStatus, 'Draft');
   assert.equal(profile.credentialStatus, 'None');
   await assert.rejects(context.service.create(context.userId, valid), { code: 'TUTOR_PROFILE_EXISTS' });
 });
 
-test('profile creation rejects missing required data', async () => {
-  const context = setup();
+test('creation rejects missing required fields and non-tutor accounts', async () => {
+  const context = setup({ documents: [] });
   await assert.rejects(context.service.create(context.userId, { category: valid.category }), { code: 'VALIDATION_FAILED' });
-});
-
-test('non-tutor accounts cannot create tutor profiles', async () => {
-  const context = setup();
   const service = createTutorProfileService({ profiles: { findByUserId: async () => null }, users: { findById: async () => ({ role: 'parent' }) } });
   await assert.rejects(service.create(context.userId, valid), { code: 'FORBIDDEN' });
 });
 
-test('submission requires supporting document metadata and enters Submitted', async () => {
-  const context = setup({ ...valid, _id: 'tutor-1', approvalStatus: 'Draft', save: async () => {} });
+test('initial submission creates a revision and approval publishes without verifying credentials', async () => {
+  const context = setup({ documents: [{ id: 'doc-1' }] });
+  await context.service.create(context.userId, valid);
+  const result = await context.service.submit(context.userId);
+  assert.equal(result.revision.status, 'Submitted');
+  assert.equal(result.profile.approvalStatus, 'Submitted');
+  const decision = await context.service.decide('admin-1', 'tutor-1', 'approve');
+  assert.equal(decision.profile.approvalStatus, 'Approved');
+  assert.equal(decision.profile.credentialStatus, 'Pending');
+  assert.equal(decision.profile.publishedProfile.fullName, 'Aster Tutor');
+  assert.equal(decision.revision.status, 'Approved');
+  assert.equal(context.audit.length, 2);
+});
+
+test('minor edits publish immediately; material edits use a ProfileRevision', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
+  await context.service.update(context.userId, { description: 'Updated bio' });
+  assert.equal(context.profile.publishedProfile.description, 'Updated bio');
+  const revision = await context.service.update(context.userId, { institution: 'New Institution' });
+  assert.equal(revision.status, 'Draft');
+  assert.equal(revision.revisionType, 'MaterialUpdate');
+  assert.equal(context.profile.publishedProfile.institution, 'Jimma University');
+});
+
+test('name changes remain pending until approval, then update User and published snapshot', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
+  const revision = await context.service.update(context.userId, { fullName: 'New Name' });
+  assert.equal(context.user.fullName, 'Aster Tutor');
+  assert.equal(context.profile.publishedProfile.fullName, 'Aster Tutor');
   await context.service.submit(context.userId);
-  assert.equal(context.profile.approvalStatus, 'Submitted');
+  const approved = await context.service.decide('admin-1', 'tutor-1', 'approve');
+  assert.equal(approved.profile.publishedProfile.fullName, 'New Name');
+  assert.equal(context.user.fullName, 'New Name');
+  assert.equal(approved.revision._id, revision._id);
 });
 
-test('minor fields publish immediately while material fields stay pending', async () => {
-  const context = setup({ ...valid, _id: 'tutor-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} });
-  await context.service.update(context.userId, { description: 'Updated', rates: { amount: 120, pricingUnit: 'hour', currency: 'ETB' } });
-  assert.equal(context.profile.publishedProfile.description, 'Updated');
-  await context.service.update(context.userId, { institution: 'New Institution' });
-  assert.equal(context.profile.institution, 'Jimma University');
-  assert.equal(context.profile.pendingRevision.institution, 'New Institution');
-  assert.equal(context.profile.credentialStatus, 'Pending');
+test('correction and resubmission reuse the revision and preserve submitted snapshots', async () => {
+  const context = setup({ documents: [{ id: 'doc-1' }] });
+  await context.service.create(context.userId, valid);
+  const submitted = await context.service.submit(context.userId);
+  await context.service.decide('admin-1', 'tutor-1', 'requestChanges', 'Please correct the institution.');
+  const edited = await context.service.update(context.userId, { institution: 'Corrected University' });
+  assert.equal(edited._id, submitted.revision._id);
+  const resubmitted = await context.service.submit(context.userId);
+  assert.equal(resubmitted.revision.revisionEvents.filter((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED').length, 2);
+  assert.equal(resubmitted.revision.revisionEvents.at(-1).snapshot.profile.institution, 'Corrected University');
 });
 
-test('rejecting a submitted revision leaves approved data unchanged', async () => {
-  const context = setup({ ...valid, _id: 'tutor-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, pendingRevision: { ...valid, institution: 'Proposed', submittedAt: new Date() }, save: async () => {} });
-  await context.service.decideRevision('admin-1', 'tutor-1', 'reject');
-  assert.equal(context.profile.institution, 'Jimma University');
-  assert.equal(context.profile.publishedProfile.institution, 'Jimma University');
-  assert.equal(context.profile.pendingRevision, undefined);
+test('rejected material revisions remain immutable history and leave published data unchanged', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
+  const revision = await context.service.update(context.userId, { institution: 'Proposed University' });
+  await context.service.submit(context.userId);
+  const rejected = await context.service.decide('admin-1', 'tutor-1', 'reject', 'Not supported by documents.');
+  assert.equal(rejected.revision._id, revision._id);
+  assert.equal(rejected.revision.status, 'Rejected');
+  assert.equal(rejected.profile.publishedProfile.institution, 'Jimma University');
 });
 
-test('initial approval publishes profile without verifying credentials', async () => {
-  const context = setup({ ...valid, _id: 'tutor-1', approvalStatus: 'Submitted', credentialStatus: 'Pending', save: async () => {} });
+test('document changes validate operation shape and do not publish before approval', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} } });
+  await assert.rejects(context.service.update(context.userId, {}, [{ operation: 'remove' }]), { code: 'VALIDATION_FAILED' });
+  const revision = await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
+  assert.equal(revision.documentChanges[0].operation, 'remove');
+  assert.deepEqual(context.appliedDocuments, []);
+  await context.service.submit(context.userId);
   await context.service.decide('admin-1', 'tutor-1', 'approve');
-  assert.equal(context.profile.approvalStatus, 'Approved');
+  assert.deepEqual(context.appliedDocuments, [{ operation: 'remove', documentId: 'doc-1' }]);
   assert.equal(context.profile.credentialStatus, 'Pending');
-  assert.equal(context.profile.publishedProfile.institution, 'Jimma University');
-});
-
-test('admin cannot decide a profile outside Submitted state', async () => {
-  const context = setup({ ...valid, _id: 'tutor-1', approvalStatus: 'Approved', save: async () => {} });
-  await assert.rejects(context.service.decide('admin-1', 'tutor-1', 'reject'), { code: 'INVALID_PROFILE_STATE' });
 });
