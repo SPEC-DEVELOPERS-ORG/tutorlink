@@ -61,6 +61,12 @@ export function RegisterScreen({ navigation }) {
         password,
         role,
         neighborhood: neighborhood || undefined,
+        acknowledgments: Object.fromEntries(
+          Object.entries(acknowledgments).map(([key, accepted]) => [
+            key,
+            accepted ? new Date().toISOString() : null,
+          ])
+        ),
       });
       setRegistered(true);
     } catch (err) {
@@ -169,7 +175,7 @@ export function RegisterScreen({ navigation }) {
               style={[styles.ackRow, acknowledgments[item.key] && styles.ackRowActive]}
             >
               <Text style={[styles.ackCheckbox, acknowledgments[item.key] && styles.ackCheckboxChecked]}>
-                {acknowledgments[item.key] ? '&#10003;' : '&#10063;'}
+                {acknowledgments[item.key] ? '\u2713' : '\u2717'}
               </Text>
               <Text style={styles.ackLabel}>{item.label}</Text>
             </Pressable>
