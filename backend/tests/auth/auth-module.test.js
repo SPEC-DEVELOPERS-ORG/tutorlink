@@ -13,7 +13,7 @@ function validConfig(overrides = {}) {
     dashboardOrigin: 'https://dashboard.example.test',
     refreshCookieSameSite: 'strict',
     refreshCookieSecure: true,
-    revokePasswordChangeSessions: async () => 0,
+    passwordChangeSessionScope: 'others',
     ...overrides,
   };
 }
@@ -51,9 +51,11 @@ test('auth module requires the outstanding password, cookie, and revocation conf
     { passwordPolicy: { minLength: 0, maxLength: 128 } },
     { mobileRefreshTokenInResponse: undefined },
     { refreshCookieSameSite: undefined },
+    { refreshCookieSecure: false },
     { refreshCookieSameSite: 'none', refreshCookieSecure: false },
     { dashboardOrigin: 'https://dashboard.example.test/path' },
-    { revokePasswordChangeSessions: undefined },
+    { passwordChangeSessionScope: undefined },
+    { passwordChangeSessionScope: 'invalid' },
   ]) {
     assert.throws(() => createAuthModule({ config: validConfig(override) }), TypeError);
   }

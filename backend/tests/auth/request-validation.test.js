@@ -7,7 +7,10 @@ import {
   validateRegistrationRequest,
   validateRefreshRequest,
 } from '../../src/modules/auth/presentation/validators/authRequests.js';
-import { getAuthErrorHttpStatus } from '../../src/modules/auth/presentation/errors/authErrorHttpStatus.js';
+import {
+  getAuthErrorHttpStatus,
+  toAuthHttpError,
+} from '../../src/modules/auth/presentation/errors/authErrorHttpStatus.js';
 
 const passwordPolicy = { minLength: 12, maxLength: 128 };
 
@@ -115,4 +118,18 @@ test('refresh requests with missing credentials return 401', () => {
       (error) => error.code === 'INVALID_REFRESH_TOKEN' && getAuthErrorHttpStatus(error) === 401,
     );
   }
+});
+
+test('unknown auth errors are converted to safe internal errors', () => {
+  const mappedError = toAuthHttpError({
+    name: 'AuthError',
+    code: 'UNRECOGNIZED_INTERNAL_CODE',
+    message: 'sensitive implementation detail',
+  });
+
+  assert.deepEqual(mappedError, {
+    statusCode: 500,
+    code: 'INTERNAL_SERVER_ERROR',
+    message: 'An unexpected error occurred.',
+  });
 });

@@ -113,6 +113,23 @@ test('dashboard login puts refresh credentials only in an HttpOnly cookie', asyn
   assert.equal(response.body.data.csrfToken, 'synthetic-csrf-token');
 });
 
+test('mobile login returns the refresh token in the documented login body only', async () => {
+  const { controller, calls } = makeController();
+  const request = createRequest({
+    headers: { 'x-client-type': 'mobile' },
+    body: { phoneNumber: '0911111111', password: 'synthetic-password' },
+  });
+  const response = createResponse();
+
+  await controller.login(request, response);
+
+  assert.equal(calls.login.clientType, 'mobile');
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.body.data.refreshToken, 'synthetic-refresh-token');
+  assert.equal(response.headers.has('set-cookie'), false);
+});
+
 test('dashboard refresh reads its HttpOnly cookie and returns no replacement refresh token', async () => {
   const { controller, calls } = makeController();
   const request = createRequest({
@@ -131,6 +148,25 @@ test('dashboard refresh reads its HttpOnly cookie and returns no replacement ref
   });
   assert.equal(Object.hasOwn(response.body.data, 'refreshToken'), false);
   assert.equal(response.body.data.csrfToken, 'synthetic-csrf-token');
+});
+
+test('mobile refresh returns a new access token without rotating the refresh token', async () => {
+  const { controller, calls } = makeController();
+  const request = createRequest({
+    headers: { 'x-client-type': 'mobile' },
+    body: { refreshToken: 'synthetic-refresh-token' },
+  });
+  const response = createResponse();
+
+  await controller.refresh(request, response);
+
+  assert.deepEqual(calls.refresh, {
+    refreshToken: 'synthetic-refresh-token',
+    clientType: 'mobile',
+  });
+  assert.equal(response.body.data.accessToken, 'synthetic-refreshed-access-token');
+  assert.equal(Object.hasOwn(response.body.data, 'refreshToken'), false);
+  assert.equal(response.headers.has('set-cookie'), false);
 });
 
 test('dashboard logout revokes its own cookie session and clears the cookie', async () => {
