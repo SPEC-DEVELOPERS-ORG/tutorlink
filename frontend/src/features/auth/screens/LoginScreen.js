@@ -12,21 +12,21 @@ import { Card } from '../../../components/Card';
 
 export function LoginScreen({ navigation }) {
   const { login } = useAuth();
-  const [phone, setPhone] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async () => {
-    const validation = validateLoginForm(phone, password);
+    const validation = validateLoginForm(phoneNumber, password);
     setErrors(validation);
     setSubmitError('');
     if (Object.keys(validation).length > 0) return;
 
     setLoading(true);
     try {
-      await login({ phone: normalizePhoneInput(phone), password });
+      await login({ phoneNumber: normalizePhoneInput(phoneNumber), password });
     } catch (err) {
       setSubmitError(err?.message || 'Unable to sign in. Please try again.');
     } finally {
@@ -54,9 +54,9 @@ export function LoginScreen({ navigation }) {
           label="Phone Number"
           placeholder="0911223344"
           keyboardType="phone-pad"
-          value={phone}
-          error={errors.phone}
-          onChangeText={setPhone}
+          value={phoneNumber}
+          error={errors.phoneNumber}
+          onChangeText={setPhoneNumber}
         />
 
         <AppInput
