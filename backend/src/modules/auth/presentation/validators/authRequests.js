@@ -121,7 +121,7 @@ export function validatePasswordChangeRequest(body, passwordPolicy) {
   const errors = requiredStringErrors(body, ['currentPassword', 'newPassword']);
   if (typeof body.newPassword === 'string' && body.newPassword.trim().length > 0) {
     const passwordError = validatePasswordLength(body.newPassword, passwordPolicy);
-    if (passwordError) errors.push(passwordError);
+    if (passwordError) errors.push({ ...passwordError, field: 'newPassword' });
   }
   if (errors.length > 0) throw validationFailure(errors);
 

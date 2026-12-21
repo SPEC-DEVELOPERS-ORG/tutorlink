@@ -111,6 +111,17 @@ test('password-change request validation enforces current and new password field
   );
 });
 
+test('password-change length errors identify the newPassword API field', () => {
+  for (const newPassword of ['short', 'x'.repeat(129)]) {
+    assert.throws(
+      () => validatePasswordChangeRequest({ currentPassword: 'old-password', newPassword }, passwordPolicy),
+      (error) =>
+        error.code === 'VALIDATION_FAILED' &&
+        error.errors.some((item) => item.field === 'newPassword'),
+    );
+  }
+});
+
 test('refresh requests with missing credentials return 401', () => {
   for (const body of [undefined, {}, { refreshToken: '' }]) {
     assert.throws(
