@@ -1,5 +1,6 @@
 import createApp from "./app.js";
 import config from "./config/env.js";
+import createAuthModule from "./modules/auth/index.js";
 
 import {
   connectDatabase,
@@ -11,9 +12,26 @@ import { createServerLifecycle } from "./serverLifecycle.js";
 const readinessState = {
   isShuttingDown: false,
 };
+const authModule = createAuthModule({
+  config: {
+    jwtAccessSecret: config.auth.accessTokenSecret,
+    jwtAccessExpiresIn: config.auth.accessTokenExpiresIn,
+    refreshTokenExpiresIn: config.auth.refreshTokenExpiresIn,
+    passwordPolicy: config.auth.passwordPolicy,
+    mobileRefreshTokenInResponse: config.auth.mobileRefreshTokenInResponse,
+    passwordChangeSessionScope: config.auth.passwordChangeSessionScope,
+    dashboardOrigin: config.cors.adminDashboardOrigin,
+    refreshCookieSameSite: config.auth.refreshCookieSameSite,
+    refreshCookieSecure: config.auth.refreshCookieSecure,
+    rateLimits: config.auth.rateLimits,
+  },
+});
 const app = createApp({
   isDatabaseConnected,
   readinessState,
+  authModule,
+  adminDashboardOrigin: config.cors.adminDashboardOrigin,
+  trustProxyHops: config.trustProxyHops,
 });
 
 const serverLifecycle = createServerLifecycle({

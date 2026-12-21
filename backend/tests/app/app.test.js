@@ -1,6 +1,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createApp, handleAppError } from "../../src/app.js";
+import createAuthModule from "../../src/modules/auth/index.js";
 
 let server;
 let baseUrl;
@@ -9,10 +10,30 @@ let databaseConnected = false;
 const readinessState = {
   isShuttingDown: false,
 };
+const adminDashboardOrigin = "https://dashboard.example.test";
+const authModule = createAuthModule({
+  config: {
+    jwtAccessSecret: "synthetic-integration-test-secret-32-bytes-minimum",
+    jwtAccessExpiresIn: "15m",
+    refreshTokenExpiresIn: "30d",
+    passwordPolicy: { minLength: 12, maxLength: 128 },
+    mobileRefreshTokenInResponse: true,
+    passwordChangeSessionScope: "others",
+    dashboardOrigin: adminDashboardOrigin,
+    refreshCookieSameSite: "strict",
+    refreshCookieSecure: true,
+    rateLimits: {
+      login: { windowMs: 60_000, limit: 1 },
+    },
+  },
+});
 
 const app = createApp({
   isDatabaseConnected: () => databaseConnected,
   readinessState,
+  authModule,
+  adminDashboardOrigin,
+  trustProxyHops: 1,
 });
 
 before(async () => {
@@ -58,6 +79,7 @@ test("GET /health returns 200 and success status", async () => {
   assert.equal(response.status, 200);
   assert.equal(body.status, "success");
   assert.equal(body.message, "TutorLink backend is running");
+  assert.equal(app.get("trust proxy"), 1);
 });
 
 test("GET /ready returns 200 when database is connected", async () => {
@@ -89,6 +111,98 @@ test("unknown routes return 404", async () => {
   assert.equal(response.status, 404);
   assert.equal(body.status, "error");
   assert.equal(body.message, "Route /unknown-route not found");
+});
+
+test("auth routers are mounted under the versioned API and map validation errors", async () => {
+  const registerResponse = await fetch(`${baseUrl}/api/v1/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const registerBody = await registerResponse.json();
+  const passwordResponse = await fetch(`${baseUrl}/api/v1/users/me/password`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const passwordBody = await passwordResponse.json();
+
+  assert.equal(registerResponse.status, 400);
+  assert.equal(registerBody.success, false);
+  assert.equal(registerBody.code, "VALIDATION_FAILED");
+  assert.equal(passwordResponse.status, 401);
+  assert.equal(passwordBody.code, "AUTHENTICATION_REQUIRED");
+});
+
+test("protected auth account endpoint rejects requests without access tokens", async () => {
+  const response = await fetch(`${baseUrl}/api/v1/auth/me`);
+  const body = await response.json();
+
+  assert.equal(response.status, 401);
+  assert.equal(body.success, false);
+  assert.equal(body.code, "AUTHENTICATION_REQUIRED");
+});
+
+test("dashboard preflight allows only the configured origin and auth headers", async () => {
+  const allowedResponse = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: adminDashboardOrigin,
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type,x-client-type,x-csrf-token",
+    },
+  });
+  const allowedHeaders = allowedResponse.headers.get("access-control-allow-headers");
+  const deniedResponse = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://untrusted.example.test",
+      "Access-Control-Request-Method": "POST",
+    },
+  });
+
+  assert.equal(allowedResponse.status, 204);
+  assert.equal(allowedResponse.headers.get("access-control-allow-origin"), adminDashboardOrigin);
+  assert.equal(allowedResponse.headers.get("access-control-allow-credentials"), "true");
+  assert.match(allowedHeaders, /x-client-type/i);
+  assert.match(allowedHeaders, /x-csrf-token/i);
+  assert.equal(deniedResponse.status, 403);
+});
+
+test("dashboard refresh requires a CSRF token and trusted Origin", async () => {
+  const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+    method: "POST",
+    headers: {
+      Origin: adminDashboardOrigin,
+      "X-Client-Type": "dashboard",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({}),
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 403);
+  assert.equal(body.code, "CSRF_VALIDATION_FAILED");
+});
+
+test("login rate limit returns the documented 429 auth error envelope", async () => {
+  const request = () => fetch(`${baseUrl}/api/v1/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Client-Type": "mobile",
+    },
+    body: JSON.stringify({}),
+  });
+
+  const firstResponse = await request();
+  const secondResponse = await request();
+  const body = await secondResponse.json();
+
+  assert.equal(firstResponse.status, 400);
+  assert.equal(secondResponse.status, 429);
+  assert.equal(body.success, false);
+  assert.equal(body.code, "RATE_LIMIT_EXCEEDED");
 });
 
 test("malformed JSON returns 400", async () => {
@@ -174,7 +288,8 @@ test("unexpected errors return 500 without internal details", async () => {
   };
 
   const originalConsoleError = console.error;
-  console.error = () => {};
+  const loggedArguments = [];
+  console.error = (...arguments_) => loggedArguments.push(arguments_);
 
   try {
     handleAppError(
@@ -193,4 +308,5 @@ test("unexpected errors return 500 without internal details", async () => {
     message: "Internal server error",
   });
   assert.equal("Internal test failure" in response.body, false);
+  assert.deepEqual(loggedArguments, [["Unhandled request error"]]);
 });

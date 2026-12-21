@@ -1,5 +1,6 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import express from 'express';
 
 import { createApp } from '../../src/app.js';
 import createParentProfileModule from '../../src/modules/parents/index.js';
@@ -131,6 +132,12 @@ function createAuthorizeRolesAdapter() {
 let server;
 let baseUrl;
 let parentProfileModel;
+// These empty routers satisfy createApp's composition guard; the tests below
+// exercise the explicit B2-interface adapters, not live B2 authentication.
+const unusedAuthRouters = {
+  authRoutes: express.Router(),
+  userAccountRoutes: express.Router(),
+};
 
 before(async () => {
   parentProfileModel = createMemoryParentProfileModel();
@@ -142,6 +149,9 @@ before(async () => {
   const app = createApp({
     isDatabaseConnected: () => true,
     readinessState: { isShuttingDown: false },
+    authModule: unusedAuthRouters,
+    adminDashboardOrigin: 'https://dashboard.example.test',
+    trustProxyHops: 0,
     parentProfileRoutes: parentProfileModule.routes,
   });
   server = app.listen(0);
