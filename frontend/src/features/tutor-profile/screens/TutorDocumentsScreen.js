@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -11,7 +11,7 @@ import { tutorProfileApi } from '../services/tutorProfileApi';
 export function TutorDocumentsScreen({ navigation }) {
   const [items, setItems] = useState([]); const [type, setType] = useState(''); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true); const [message, setMessage] = useState('');
   const requestGeneration = useRef(0);
-  const refresh = (generation = requestGeneration.current) => {
+  const refresh = useCallback((generation = requestGeneration.current) => {
     const activeGeneration = generation;
     return tutorProfileApi.documents()
       .then((v) => {
@@ -25,13 +25,13 @@ export function TutorDocumentsScreen({ navigation }) {
       .finally(() => {
         if (requestGeneration.current === activeGeneration) setLoading(false);
       });
-  };
+  }, []);
   useEffect(() => () => { requestGeneration.current += 1; }, []);
-  useFocusEffect(() => {
+  useFocusEffect(useCallback(() => {
     const generation = ++requestGeneration.current;
     setLoading(true);
     refresh(generation);
-  });
+  }, [refresh]));
   const upload = async () => {
     if (!type) {
       setMessage('Choose a document type.');

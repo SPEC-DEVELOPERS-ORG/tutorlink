@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { Text } from 'react-native';
 import { ScreenContainer } from '../../../components/ScreenContainer';
@@ -9,7 +9,7 @@ import { tutorProfileApi } from '../services/tutorProfileApi';
 export function TutorStatusScreen({ navigation }) {
   const [data, setData] = useState(null); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const requestGeneration = useRef(0);
-  const refresh = (generation = requestGeneration.current) => {
+  const refresh = useCallback((generation = requestGeneration.current) => {
     const activeGeneration = generation;
     return tutorProfileApi.status()
       .then((nextData) => {
@@ -24,13 +24,13 @@ export function TutorStatusScreen({ navigation }) {
       .finally(() => {
         if (requestGeneration.current === activeGeneration) setLoading(false);
       });
-  };
+  }, []);
   useEffect(() => () => { requestGeneration.current += 1; }, []);
-  useFocusEffect(() => {
+  useFocusEffect(useCallback(() => {
     const generation = ++requestGeneration.current;
     setLoading(true);
     refresh(generation);
-  });
+  }, [refresh]));
   const submit = async () => {
     setBusy(true);
     setError('');
