@@ -1,6 +1,20 @@
 const rawBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+const isProduction = process.env.NODE_ENV === 'production';
+const normalized = rawBaseUrl ? rawBaseUrl.trim().replace(/\/+$/, '') : null;
+
+let apiBaseUrl;
+if (normalized) {
+  if (isProduction && !normalized.startsWith('https://')) {
+    throw new Error('EXPO_PUBLIC_API_BASE_URL must use https:// in production builds.');
+  }
+  apiBaseUrl = normalized;
+} else if (isProduction) {
+  throw new Error('EXPO_PUBLIC_API_BASE_URL is required in production builds.');
+} else {
+  apiBaseUrl = 'http://localhost:5000/api/v1';
+}
 
 export const ENV = {
-  API_BASE_URL: (rawBaseUrl && rawBaseUrl.trim().replace(/\/+$/, '')) || 'http://localhost:5000/api/v1',
+  API_BASE_URL: apiBaseUrl,
   REQUEST_TIMEOUT_MS: 15000,
 };
