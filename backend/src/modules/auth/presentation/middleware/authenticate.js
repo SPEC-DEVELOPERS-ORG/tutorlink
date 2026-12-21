@@ -35,11 +35,19 @@ export default function createAuthenticate({
 
       if (!claims?.userId || !claims?.sessionId) return next(unauthorized());
 
-      const session = await sessionRepository.findActiveById(claims.sessionId, clock());
+      let session = await sessionRepository.findActiveById(claims.sessionId, clock());
       if (!session || session.userId !== claims.userId) return next(unauthorized());
 
-      const user = await userRepository.findById(claims.userId);
+      let user = await userRepository.findById(claims.userId);
       if (!user) return next(unauthorized());
+
+      if ((session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)) {
+        session = await sessionRepository.findActiveById(claims.sessionId, clock());
+        user = await userRepository.findById(claims.userId);
+        if (!session || session.userId !== claims.userId || !user) {
+          return next(unauthorized());
+        }
+      }
 
       if ((session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)) {
         return next(unauthorized());

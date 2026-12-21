@@ -26,7 +26,7 @@ export default function createRefreshAccessToken({
     }
 
     const tokenHash = refreshTokens.hash(refreshToken);
-    const session = await sessionRepository.findActiveByTokenHash(tokenHash, clock());
+    let session = await sessionRepository.findActiveByTokenHash(tokenHash, clock());
     if (!session) {
       throw new AuthError({
         code: 'INVALID_REFRESH_TOKEN',
@@ -40,7 +40,21 @@ export default function createRefreshAccessToken({
       });
     }
 
-    const user = await userRepository.findById(session.userId);
+    let user = await userRepository.findById(session.userId);
+    if (
+      user &&
+      (session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)
+    ) {
+      session = await sessionRepository.findActiveByTokenHash(tokenHash, clock());
+      if (!session || (clientType && session.clientType !== clientType)) {
+        throw new AuthError({
+          code: 'INVALID_REFRESH_TOKEN',
+          message: 'A valid refresh token is required.',
+        });
+      }
+      user = await userRepository.findById(session.userId);
+    }
+
     if (!user || user.status !== 'active') {
       await sessionRepository.revokeAllForUser(session.userId, clock());
       throw new AuthError({

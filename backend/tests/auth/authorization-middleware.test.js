@@ -85,6 +85,27 @@ test('authentication rejects a session from a superseded credential version', as
   assert.equal(result.error.code, 'AUTHENTICATION_REQUIRED');
 });
 
+test('authentication retries a credential-version mismatch once after a concurrent password change', async () => {
+  let sessionReads = 0;
+  const middleware = createAuthenticate({
+    accessTokens: { verify: async () => ({ userId: 'user-1', sessionId: 'session-1' }) },
+    userRepository: {
+      findById: async () => ({ ...activeUser, credentialVersion: 1 }),
+    },
+    sessionRepository: {
+      findActiveById: async () => {
+        sessionReads += 1;
+        return { ...activeSession, credentialVersion: sessionReads === 1 ? 0 : 1 };
+      },
+    },
+  });
+  const result = await invoke(middleware());
+
+  assert.equal(result.error, undefined);
+  assert.equal(sessionReads, 2);
+  assert.equal(result.request.auth.sessionId, 'session-1');
+});
+
 test('authentication blocks suspended and deactivated accounts immediately', async () => {
   for (const status of ['suspended', 'deactivated']) {
     const result = await invoke(

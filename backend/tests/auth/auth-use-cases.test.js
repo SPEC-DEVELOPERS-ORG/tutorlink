@@ -359,6 +359,39 @@ test('refresh rejects a session created with a superseded credential version', a
   );
 });
 
+test('refresh retries a credential-version mismatch once after a concurrent password change', async () => {
+  let sessionReads = 0;
+  const refreshAccessToken = createRefreshAccessToken({
+    userRepository: createUserRepository({
+      id: 'parent-1',
+      status: 'active',
+      credentialVersion: 1,
+    }),
+    sessionRepository: {
+      findActiveByTokenHash: async () => {
+        sessionReads += 1;
+        return {
+          id: 'session-1',
+          userId: 'parent-1',
+          clientType: 'mobile',
+          credentialVersion: sessionReads === 1 ? 0 : 1,
+          expiresAt: new Date(Date.now() + 60_000),
+        };
+      },
+    },
+    accessTokens: { issue: async () => 'next-access-token' },
+    refreshTokens: { hash: (token) => `hash:${token}` },
+  });
+
+  const result = await refreshAccessToken({
+    refreshToken: 'concurrent-password-change-token',
+    clientType: 'mobile',
+  });
+
+  assert.equal(result.accessToken, 'next-access-token');
+  assert.equal(sessionReads, 2);
+});
+
 test('logout revokes only the matching refresh-token session', async () => {
   let hashSeen;
   const logoutUser = createLogoutUser({
