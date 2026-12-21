@@ -7,6 +7,15 @@ export const handleAppError = (err, req, res, next) => {
     return next(err);
   }
 
+  if (err?.name === "ParentProfileError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+      ...(err.errors ? { errors: err.errors } : {}),
+    });
+  }
+
   if (err.message === "Origin not allowed by CORS") {
     return res.status(403).json({
       status: "error",
@@ -49,6 +58,7 @@ export const handleAppError = (err, req, res, next) => {
 export const createApp = ({
   isDatabaseConnected,
   readinessState,
+  parentProfileRoutes,
 }) => {
   const app = express();
 
@@ -83,6 +93,10 @@ export const createApp = ({
       message: "TutorLink backend is ready",
     });
   });
+
+  if (parentProfileRoutes) {
+    app.use("/api/v1/parents", parentProfileRoutes);
+  }
 
   // Handle unknown routes
   app.use((req, res) => {
