@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { authApi } from '../features/auth/services/authApi';
 import { setMobileUnauthorizedHandler } from '../services/apiClient';
 import { authStorage } from '../services/authStorage';
@@ -9,14 +9,23 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
+  const [restoreError, setRestoreError] = useState(null);
+
+  const sessionId = useRef(Date.now());
 
   const handleUnauthorized = useCallback(() => {
     void authStorage.clearAccessToken();
     setUser(null);
+    setMustChangePassword(false);
   }, []);
+
+  const isAuthError = (err) => {
+    return err && (err.status === 401 || err.status === 403 || err.code === 'PASSWORD_CHANGE_REQUIRED');
+  };
 
   const refreshUser = useCallback(async () => {
     setIsRestoring(true);
+    setRestoreError(null);
     try {
       const token = await authStorage.getAccessToken();
       if (!token) {
@@ -26,9 +35,14 @@ export function AuthProvider({ children }) {
       const res = await authApi.getMe();
       setUser(res.user);
       setMustChangePassword(Boolean(res.user?.mustChangePassword));
-    } catch {
-      await authStorage.clearAccessToken();
-      setUser(null);
+    } catch (err) {
+      if (isAuthError(err)) {
+        await authStorage.clearAccessToken();
+        setUser(null);
+        setMustChangePassword(false);
+      } else {
+        setRestoreError(err);
+      }
     } finally {
       setIsRestoring(false);
     }
@@ -47,28 +61,50 @@ export function AuthProvider({ children }) {
     }
     setUser(session.user);
     setMustChangePassword(Boolean(session.user?.mustChangePassword || session.mustChangePassword));
+    setRestoreError(null);
+    sessionId.current = Date.now();
     return session.user;
   }, []);
 
   const register = useCallback(async (payload) => {
-    const session = await authApi.register(payload);
-    if (session.accessToken) {
-      await authStorage.setAccessToken(session.accessToken);
+    const currentSessionId = sessionId.current;
+    const result = await authApi.register(payload);
+    if (sessionId.current !== currentSessionId) {
+      return null;
     }
-    setUser(session.user);
-    setMustChangePassword(Boolean(session.user?.mustChangePassword || session.mustChangePassword));
-    return session.user;
+    setRestoreError(null);
+    return result;
   }, []);
 
+  const changePassword = useCallback(async (payload) => {
+    const currentSessionId = sessionId.current;
+    await authApi.changePassword(payload);
+    if (sessionId.current !== currentSessionId) {
+      return;
+    }
+    try {
+      await refreshUser();
+    } catch {
+      setMustChangePassword(false);
+    }
+  }, [refreshUser]);
+
   const logout = useCallback(async () => {
+    let serverLogoutSucceeded = false;
     try {
       await authApi.logout();
+      serverLogoutSucceeded = true;
     } catch {
-      // Clear local token regardless of backend logout status
-    } finally {
-      await authStorage.clearAccessToken();
-      setUser(null);
+      serverLogoutSucceeded = false;
     }
+
+    const localDeleted = await authStorage.clearAccessToken().then(() => true).catch(() => false);
+    setUser(null);
+    setMustChangePassword(false);
+    setRestoreError(null);
+    sessionId.current = Date.now();
+
+    return { serverLogoutSucceeded, localDeleted };
   }, []);
 
   return (
@@ -78,8 +114,10 @@ export function AuthProvider({ children }) {
         mustChangePassword,
         isAuthenticated: Boolean(user),
         isRestoring,
+        restoreError,
         login,
         register,
+        changePassword,
         logout,
         refreshUser,
         updateLocalUser: setUser,
