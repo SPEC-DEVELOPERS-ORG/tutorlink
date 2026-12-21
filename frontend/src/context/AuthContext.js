@@ -56,6 +56,7 @@ export function AuthProvider({ children }) {
   }, [handleUnauthorized, refreshUser]);
 
   const login = useCallback(async (payload) => {
+    await authStorage.clearAccessToken();
     const session = await authApi.login(payload);
     if (session.accessToken) {
       await authStorage.setAccessToken(session.accessToken);
@@ -83,10 +84,11 @@ export function AuthProvider({ children }) {
     if (sessionId.current !== currentSessionId) {
       return;
     }
+    setMustChangePassword(false);
     try {
       await refreshUser();
     } catch {
-      setMustChangePassword(false);
+      // Password changed successfully; refresh failure does not re-enable the flag.
     }
   }, [refreshUser]);
 
@@ -99,7 +101,7 @@ export function AuthProvider({ children }) {
       serverLogoutSucceeded = false;
     }
 
-    const localDeleted = await authStorage.clearAccessToken().then(() => true).catch(() => false);
+    const localDeleted = await authStorage.clearAccessToken();
     setUser(null);
     setMustChangePassword(false);
     setRestoreError(null);
