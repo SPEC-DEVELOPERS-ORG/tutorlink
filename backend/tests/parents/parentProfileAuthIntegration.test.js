@@ -5,6 +5,7 @@ import { createApp } from '../../src/app.js';
 import createAuthModule from '../../src/modules/auth/index.js';
 import JwtAccessTokenService from '../../src/modules/auth/infrastructure/security/JwtAccessTokenService.js';
 import createParentProfileModule from '../../src/modules/parents/index.js';
+import createTutorProfileModule from '../../src/modules/tutors/index.js';
 
 const adminDashboardOrigin = 'https://dashboard.example.test';
 const jwtAccessSecret = 'synthetic-parent-profile-integration-secret';
@@ -163,11 +164,16 @@ before(async () => {
     authorizeRoles: authModule.authorizeRoles,
     models: { ParentProfile: parentProfileModel },
   });
+  const tutorProfileModule = createTutorProfileModule({
+    authenticate: authModule.authenticate,
+    authorizeRoles: authModule.authorizeRoles,
+  });
   const app = createApp({
     isDatabaseConnected: () => true,
     readinessState: { isShuttingDown: false },
     authModule,
     parentProfileRoutes: parentProfileModule.routes,
+    tutorProfileRoutes: tutorProfileModule.routes,
     adminDashboardOrigin,
     trustProxyHops: 0,
   });
