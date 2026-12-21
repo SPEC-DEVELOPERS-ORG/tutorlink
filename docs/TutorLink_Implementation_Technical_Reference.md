@@ -712,6 +712,8 @@ The existing approved profile remains visible as the published version while a p
 
 Field classification: tutor category, educational qualifications, institution information, and supporting documents are material changes. They require administrator review and reset the credential status to Pending, so the Verified badge never covers unreviewed claims. Full name and profile picture are material changes that require review but do not reset the credential status. All other fields (description, availability, rates, subjects, grade levels, languages, and service areas) are minor changes and become visible immediately.
 
+The canonical full name is stored in `users.fullName`. `publishedProfile.fullName` holds the name displayed on the approved tutor profile. A proposed name change is stored in `ProfileRevision.proposedProfile.fullName`; approval updates `users.fullName` and the published snapshot together, while rejection leaves both unchanged. A name change does not reset `credentialStatus`.
+
 ### 5.5 Tutor Profile and Verification Module
 
 The Tutor Profile and Verification Module will manage the review and approval of tutor profiles and supporting educational or identity documents.
@@ -1168,7 +1170,7 @@ The MVP uses the collections below; ownership follows Part V.
 
 Administrators are provisioned through a restricted process, never public registration. They may share the users collection but only authorized provisioning can create or modify administrator accounts.
 
-Tutor publication: tutorProfiles stores approvalStatus, one overall credentialStatus, a publishedProfile snapshot, and an optional pendingRevision. Discovery returns only approved, active published snapshots. Each verificationDocuments record has its own review status; rejected revisions are not published.
+Tutor publication: tutorProfiles stores approvalStatus, one overall credentialStatus, a publishedProfile snapshot, and an optional currentRevisionId. ProfileRevision stores proposed changes and append-only submission snapshots. Discovery returns only approved, active published snapshots. Each verificationDocuments record has its own review status; rejected revisions are not published.
 
 Parent profiles contain only MVP request context (for example, learner grade, subjects, and neighborhood). Names and phone numbers remain in users; never put a learner’s full name or exact home address in a searchable profile.
 
@@ -2370,7 +2372,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Authentication and User Management | Registration, login, account management, and access control | Registration, login, account management, and access control |
 | Parent/Guardian Management | Parent-related account information and operations | Parent-related account information and operations |
 | Tutor Management | Tutor account and profile operations | Tutor account and profile operations |
-| Tutor Profile and Verification | Profile management, document submission, and administrative review | Profile management, document submission, and administrative review |
+| Tutor Profile and Verification | Profile management, document submission, and administrative review | Profile management, document submission, revision history, and administrative review |
 | Tutor Search and Filtering | Searching, filtering, sorting, and retrieving tutor profiles | Searching, filtering, sorting, and retrieving tutor profiles |
 | Tutoring Requests and Arrangements | Request submission, acceptance, decline, cancellation, and completion confirmation | Request submission, acceptance, decline, cancellation, and completion confirmation |
 | Reviews and Ratings | Review submission, retrieval, and moderation support | Review submission, retrieval, and moderation support |
@@ -2430,7 +2432,8 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | --- | --- |
 | users | Shared account and authentication data, canonical unique phone number, role and account status, accepted terms version/time, and mustChangePassword. Never store plaintext passwords or reusable tokens. |
 | parentProfiles | Parent-specific information needed for tutoring requests; keyed by unique userId. |
-| tutorProfiles | Tutor profile data, subjects, grade levels, bounded weekly availability windows, positive ETB rates and pricing unit, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional pendingRevision; keyed by unique userId. |
+| tutorProfiles | Tutor profile data, subjects, grade levels, bounded weekly availability windows, positive ETB rates and pricing unit, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional currentRevisionId; keyed by unique userId. |
+| profileRevisions | Versioned initial submissions and material profile updates, their review lifecycle, document-change references, and append-only submitted snapshots. |
 | verificationDocuments | Private supporting-document metadata, owning tutorId, storage object key, document type, per-document status (Pending, Verified, Rejected, or ChangesRequested), and lifecycle timestamps. File bytes remain in private object storage. The accepted document types per tutor category remain a pre-launch decision. |
 | tutoringRequests | One document per request and its subsequent arrangement lifecycle. Stores parentId, tutorId, status, cancellation details, completionPendingAt and completionPendingBy, optional serviceAddress, and up to 50 actor-aware statusHistory entries. |
 | reviews | Rating and written feedback, with requestId and tutorId; one review per request. Moderation uses Visible/Hidden status and decision metadata. |
@@ -2449,6 +2452,8 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | tutorProfiles | approvalStatus, account status (query through users) | Support approved/active tutor discovery; evaluate whether a denormalized active flag is justified before adding it. |
 | tutorProfiles | subjects; gradeLevels; serviceAreas (separate indexes as justified) | Support tutor search filters. These are array fields; do not combine multiple array fields in one compound multikey index. |
 | tutorProfiles | credentialStatus | Support verification-state filtering where used by administration. |
+| profileRevisions | tutorId, revisionNumber (unique) | Enforce ordered per-tutor revision history without duplicate revision numbers. |
+| profileRevisions | status, revisionType | Support the administrator review queue. |
 | verificationDocuments | tutorId, status | Load a tutor’s documents and verification queue efficiently. |
 | tutoringRequests | parentId, createdAt | Parent request history, sorted newest first. |
 | tutoringRequests | tutorId, status, createdAt | Tutor request queues by status and recency. |

@@ -21,6 +21,7 @@ This schema records the documented baseline and the implementation defaults sele
 erDiagram
     users ||--o| parentProfiles : "userId"
     users ||--o| tutorProfiles : "userId"
+    tutorProfiles ||--o{ profileRevisions : "tutorId"
     tutorProfiles ||--o{ verificationDocuments : "tutorId"
     users ||--o{ tutoringRequests : "parentId / tutorId"
     tutoringRequests ||--o| reviews : "requestId"
@@ -109,7 +110,7 @@ Names and phone numbers stay in `users`. Never store a learner's full name or ex
   "ratingAvg": "Number",
   "ratingCount": "Number",
   "publishedProfile": "Object (snapshot used by search, includes the rating summary)",
-  "pendingRevision": "Object, optional (material changes awaiting admin review)",
+  "currentRevisionId": "ObjectId -> profileRevisions, optional (active non-final revision)",
   "createdAt": "Date",
   "updatedAt": "Date"
 }
@@ -121,13 +122,41 @@ Array fields are indexed separately, never together in one compound index.
 **Rules**
 - Approval and credential verification are separate. Submitting a document never makes a tutor Verified.
 - Minor fields (description, availability, rates, subjects, grade levels, languages, service areas) publish immediately.
-- Material fields (category, qualifications, institution, documents, full name, picture) create a `pendingRevision`; the approved profile stays visible until the admin decides.
+- Material fields (category, qualifications, institution, documents, full name, picture) create a `ProfileRevision`; the approved profile stays visible until the admin decides.
+- The canonical full name is stored in `users.fullName`. `publishedProfile.fullName` holds the name displayed on the approved tutor profile. A proposed name change is stored in `ProfileRevision.proposedProfile.fullName`; approval updates `users.fullName` and the published snapshot together, while rejection leaves both unchanged. A name change does not reset `credentialStatus`.
+- A tutor may have multiple immutable historical revisions. `TutorProfile.currentRevisionId` identifies the active revision. Corrections reuse the same revision and append submission snapshots to `revisionEvents`; final Approved and Rejected revisions remain historical.
 - Changing category, qualifications, institution or documents resets `credentialStatus` to `Pending` (name or picture alone does not).
 - `credentialStatus`: `Verified` when every required document is Verified; `Rejected` if any required document is Rejected; otherwise `Pending`.
 - Search shows only `Approved`, active tutors, read from `publishedProfile`.
 - The profile must pass required-field validation, and have at least one supporting document, before submission.
 
-## 4. verificationDocuments (5.5, 6.5, 8.17)
+## 4. profileRevisions (B3/A3/A4 integration contract)
+
+```json
+{
+  "_id": "ObjectId",
+  "tutorId": "ObjectId -> tutorProfiles",
+  "revisionNumber": "Integer, unique per tutor",
+  "revisionType": "InitialSubmission | MaterialUpdate",
+  "baseProfile": "Object snapshot before the proposed revision",
+  "proposedProfile": "Complete proposed profile snapshot",
+  "documentChanges": "Document IDs and add/replace/remove operations; no storage keys",
+  "status": "Draft | Submitted | CorrectionRequested | Approved | Rejected",
+  "submittedAt": "Date, optional",
+  "reviewedAt": "Date, optional",
+  "reviewerUserId": "ObjectId -> users, optional",
+  "decisionReason": "String, optional",
+  "revisionEvents": "Append-only events; SUBMITTED and RESUBMITTED include full proposed profile and document-change snapshots",
+  "createdAt": "Date",
+  "updatedAt": "Date"
+}
+```
+
+**Indexes:** `{ tutorId, revisionNumber }` unique · `{ status, revisionType }`
+
+Correction requests return the same revision to an editable state. Resubmission keeps its ID and revision number and appends a new snapshot event. Approval and rejection make a revision immutable. Audit records reference the revision and event IDs without duplicating snapshots.
+
+## 5. verificationDocuments (5.5, 6.5, 8.17)
 
 File bytes stay in private object storage; only metadata is stored here.
 
