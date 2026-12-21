@@ -12,7 +12,15 @@ export const tutorProfileApi = {
   uploadDocument: (asset, documentType) => {
     const data = new FormData();
     data.append('documentType', documentType);
-    data.append('file', { uri: asset.uri, name: asset.name, type: asset.mimeType || 'application/octet-stream' });
+    if (asset.file) {
+      data.append('file', asset.file);
+    } else {
+      data.append('file', {
+        uri: asset.uri,
+        name: asset.name,
+        type: asset.mimeType || 'application/octet-stream',
+      });
+    }
     return apiRequest(`${ROOT}/documents`, { method: 'POST', body: data });
   },
 };

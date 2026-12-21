@@ -78,6 +78,7 @@ export function validateParentProfile({ fullName, email }) {
 
 export function validateTutorProfile(input) {
   const errors = {};
+  if (!(input.category || '').trim()) errors.category = 'Select a tutor eligibility category.';
   if (!(input.neighborhood || '').trim()) errors.neighborhood = 'Select a Jimma neighborhood.';
   if (!input.subjects || input.subjects.length === 0) errors.subjects = 'Select at least one subject.';
   if (!input.gradeLevels || input.gradeLevels.length === 0) {
