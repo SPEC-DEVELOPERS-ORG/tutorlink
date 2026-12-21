@@ -25,7 +25,7 @@ export function ParentProfileFormScreen({ navigation, route }) {
     reload,
     save,
     clearFieldError,
-  } = useParentProfile();
+  } = useParentProfile(initialProfile);
 
   const [learnerGrade, setLearnerGrade] = useState(initialProfile?.learnerGrade || '');
   const [subjects, setSubjects] = useState(
@@ -133,6 +133,7 @@ export function ParentProfileFormScreen({ navigation, route }) {
         <AppButton
           title={saving ? t('common.saving') : t('common.save')}
           loading={saving}
+          disabled={saving || loading}
           onPress={handleSubmit}
         />
         <AppButton

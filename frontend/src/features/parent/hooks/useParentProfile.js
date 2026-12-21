@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getMyParentProfile, updateMyParentProfile } from '../services/parentApi';
+import {
+  createMyParentProfile,
+  getMyParentProfile,
+  updateMyParentProfile,
+} from '../services/parentApi';
 import { getReferenceOptions } from '../../../services/referenceApi';
 import { validateParentProfile } from '../utils/validateParentProfile';
 import { getErrorMessage } from '../../../i18n';
 
-export function useParentProfile() {
-  const [profile, setProfile] = useState(null);
+export function useParentProfile(initialProfile = null) {
+  const [profile, setProfile] = useState(initialProfile);
   const [referenceOptions, setReferenceOptions] = useState({
     gradeLevels: [],
     subjects: [],
@@ -54,7 +58,9 @@ export function useParentProfile() {
 
       setSaving(true);
       try {
-        const updated = await updateMyParentProfile(values);
+        const updated = profile
+          ? await updateMyParentProfile(values)
+          : await createMyParentProfile(values);
         setProfile(updated);
         setSaveSuccess(true);
         return { ok: true, profile: updated };
@@ -73,7 +79,7 @@ export function useParentProfile() {
         setSaving(false);
       }
     },
-    [referenceOptions],
+    [profile, referenceOptions],
   );
 
   const clearFieldError = useCallback((field) => {
