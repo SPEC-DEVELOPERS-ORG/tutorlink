@@ -9,6 +9,7 @@ import createRegisterUser from '../../src/modules/auth/application/use-cases/reg
 import createRevokeUserSessions from '../../src/modules/auth/application/use-cases/revokeUserSessions.js';
 import createGetCurrentUser from '../../src/modules/auth/application/use-cases/getCurrentUser.js';
 import createChangeOwnPassword from '../../src/modules/auth/application/use-cases/changeOwnPassword.js';
+import createAuthenticate from '../../src/modules/auth/presentation/middleware/authenticate.js';
 import { getAuthErrorHttpStatus } from '../../src/modules/auth/presentation/errors/authErrorHttpStatus.js';
 import {
   createRefreshToken,
@@ -184,6 +185,64 @@ test('login stamps a new session with the verified credential version', async ()
   });
 
   assert.equal(createdSession.credentialVersion, 4);
+});
+
+test('a login session created after password replacement cannot authenticate', async () => {
+  const currentUser = {
+    id: 'parent-1',
+    phoneNumber: '+251911111111',
+    passwordHash: 'stored-hash',
+    role: 'parent',
+    status: 'active',
+    mustChangePassword: false,
+    credentialVersion: 0,
+  };
+  let createdSession;
+  const loginUser = createLoginUser({
+    userRepository: {
+      findByPhoneNumber: async () => ({ ...currentUser }),
+    },
+    sessionRepository: {
+      create: async (session) => {
+        createdSession = { id: 'session-1', userId: 'parent-1', ...session };
+        currentUser.credentialVersion = 1;
+        return createdSession;
+      },
+    },
+    passwordHasher: { verify: async () => true, verifyDummy: async () => false },
+    accessTokens: {
+      issue: async () => 'synthetic-access-token',
+      verify: async () => ({ userId: 'parent-1', sessionId: 'session-1' }),
+    },
+    refreshTokens: { create: () => 'synthetic-refresh-token', hash: () => 'synthetic-hash' },
+    refreshLifetimeMs: 60_000,
+  });
+
+  await loginUser({
+    phoneNumber: '0911111111',
+    password: 'old-password',
+    clientType: 'mobile',
+  });
+
+  const authenticate = createAuthenticate({
+    accessTokens: { verify: async () => ({ userId: 'parent-1', sessionId: 'session-1' }) },
+    userRepository: { findById: async () => currentUser },
+    sessionRepository: { findActiveById: async () => createdSession },
+  });
+  const request = {
+    get(name) {
+      return name.toLowerCase() === 'authorization'
+        ? 'Bearer synthetic-access-token'
+        : undefined;
+    },
+  };
+  let receivedError;
+
+  await authenticate()(request, {}, (error) => {
+    receivedError = error;
+  });
+
+  assert.equal(receivedError.code, 'AUTHENTICATION_REQUIRED');
 });
 
 test('login refuses suspended and deactivated accounts after credential verification', async () => {
