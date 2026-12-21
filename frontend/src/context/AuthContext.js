@@ -7,6 +7,7 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
 
   const handleUnauthorized = useCallback(() => {
@@ -24,6 +25,7 @@ export function AuthProvider({ children }) {
       }
       const res = await authApi.getMe();
       setUser(res.user);
+      setMustChangePassword(Boolean(res.user?.mustChangePassword));
     } catch {
       await authStorage.clearAccessToken();
       setUser(null);
@@ -44,6 +46,7 @@ export function AuthProvider({ children }) {
       await authStorage.setAccessToken(session.accessToken);
     }
     setUser(session.user);
+    setMustChangePassword(Boolean(session.user?.mustChangePassword || session.mustChangePassword));
     return session.user;
   }, []);
 
@@ -53,6 +56,7 @@ export function AuthProvider({ children }) {
       await authStorage.setAccessToken(session.accessToken);
     }
     setUser(session.user);
+    setMustChangePassword(Boolean(session.user?.mustChangePassword || session.mustChangePassword));
     return session.user;
   }, []);
 
@@ -71,6 +75,7 @@ export function AuthProvider({ children }) {
     <AuthContext.Provider
       value={{
         user,
+        mustChangePassword,
         isAuthenticated: Boolean(user),
         isRestoring,
         login,
