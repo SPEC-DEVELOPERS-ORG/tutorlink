@@ -58,14 +58,37 @@ export default class MongoAuthUserRepository extends AuthUserRepository {
     };
   }
 
-  async updatePassword(userId, passwordHash) {
-    const document = await this.User.findById(userId).select('+passwordHash');
+  async updatePassword(
+    userId,
+    passwordHash,
+    { session, expectedCredentialVersion } = {},
+  ) {
+    const versionFilter = expectedCredentialVersion === 0
+      ? {
+        $or: [
+          { credentialVersion: 0 },
+          { credentialVersion: { $exists: false } },
+        ],
+      }
+      : { credentialVersion: expectedCredentialVersion };
+    const query = expectedCredentialVersion == null
+      ? this.User.findById(userId)
+      : this.User.findOne({ _id: userId, ...versionFilter });
+    let credentialQuery = query.select('+passwordHash');
+    if (session && typeof credentialQuery.session === 'function') {
+      credentialQuery = credentialQuery.session(session);
+    }
+    const document = await credentialQuery;
     if (!document) return null;
 
     document.passwordHash = passwordHash;
     document.mustChangePassword = false;
     document.credentialVersion = (document.credentialVersion ?? 0) + 1;
-    await document.save();
+    if (session) {
+      await document.save({ session });
+    } else {
+      await document.save();
+    }
     return toAuthUserRecord(document);
   }
 }

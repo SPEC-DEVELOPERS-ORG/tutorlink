@@ -4,6 +4,7 @@ export default function createChangeOwnPassword({
   userRepository,
   passwordHasher,
   revokeSessions,
+  withTransaction = async (work) => work(undefined),
 }) {
   return async function changeOwnPassword({
     userId,
@@ -34,24 +35,31 @@ export default function createChangeOwnPassword({
     }
 
     const passwordHash = await passwordHasher.hash(newPassword);
-    const updatedUser = await userRepository.updatePassword(userId, passwordHash);
-    if (!updatedUser) {
-      throw new AuthError({
-        code: 'USER_NOT_FOUND',
-        message: 'The requested account was not found.',
+
+    return withTransaction(async (transaction) => {
+      const updatedUser = await userRepository.updatePassword(userId, passwordHash, {
+        session: transaction,
+        expectedCredentialVersion: user.credentialVersion,
       });
-    }
+      if (!updatedUser) {
+        throw new AuthError({
+          code: 'PASSWORD_CHANGE_CONFLICT',
+          message: 'The password changed while this request was being processed. Sign in again and retry.',
+        });
+      }
 
-    const revokedSessionCount = await revokeSessions({
-      userId,
-      currentSessionId,
-      credentialVersion: updatedUser.credentialVersion,
+      const revokedSessionCount = await revokeSessions({
+        userId,
+        currentSessionId,
+        credentialVersion: updatedUser.credentialVersion,
+        ...(transaction ? { session: transaction } : {}),
+      });
+
+      return {
+        passwordChanged: true,
+        mustChangePassword: false,
+        revokedSessionCount,
+      };
     });
-
-    return {
-      passwordChanged: true,
-      mustChangePassword: false,
-      revokedSessionCount,
-    };
   };
 }

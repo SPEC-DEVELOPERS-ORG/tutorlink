@@ -144,3 +144,14 @@ test('unknown auth errors are converted to safe internal errors', () => {
     message: 'An unexpected error occurred.',
   });
 });
+
+test('password-change conflicts map to a 409 response', () => {
+  const mappedError = toAuthHttpError({
+    name: 'AuthError',
+    code: 'PASSWORD_CHANGE_CONFLICT',
+    message: 'The password change could not be completed.',
+  });
+
+  assert.equal(mappedError.statusCode, 409);
+  assert.equal(mappedError.code, 'PASSWORD_CHANGE_CONFLICT');
+});

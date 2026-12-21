@@ -5,6 +5,19 @@ export const isDatabaseConnected = () => {
   return mongoose.connection.readyState === 1;
 };
 
+export const withDatabaseTransaction = async (work) => {
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await work(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+};
+
 export const connectDatabase = async () => {
   const uri = config.database.uri;
 

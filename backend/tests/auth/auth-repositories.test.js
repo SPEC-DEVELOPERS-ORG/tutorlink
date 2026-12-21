@@ -80,6 +80,78 @@ test('password credential lookup selects only the hash and password update clear
   assert.equal(updated.passwordHash, undefined);
 });
 
+test('password update uses the expected credential version and transaction session', async () => {
+  const document = userDocument();
+  let filter;
+  let saveOptions;
+  document.save = async (options) => {
+    saveOptions = options;
+    return document;
+  };
+  const transaction = { id: 'transaction-1' };
+  const User = {
+    findOne(value) {
+      filter = value;
+      return {
+        select() {
+          return {
+            session(value) {
+              assert.equal(value, transaction);
+              return Promise.resolve(document);
+            },
+          };
+        },
+      };
+    },
+  };
+  const userRepository = new MongoAuthUserRepository({ User });
+
+  await userRepository.updatePassword(
+    'synthetic-user-id',
+    'new-argon2-hash',
+    { session: transaction, expectedCredentialVersion: 3 },
+  );
+
+  assert.deepEqual(filter, {
+    _id: 'synthetic-user-id',
+    credentialVersion: 3,
+  });
+  assert.deepEqual(saveOptions, { session: transaction });
+  assert.equal(document.credentialVersion, 4);
+});
+
+test('password update accepts a legacy user without a stored credential version', async () => {
+  const document = userDocument();
+  delete document.credentialVersion;
+  let filter;
+  const User = {
+    findOne(value) {
+      filter = value;
+      return {
+        select() {
+          return Promise.resolve(document);
+        },
+      };
+    },
+  };
+  const userRepository = new MongoAuthUserRepository({ User });
+
+  await userRepository.updatePassword(
+    'synthetic-user-id',
+    'new-argon2-hash',
+    { expectedCredentialVersion: 0 },
+  );
+
+  assert.deepEqual(filter, {
+    _id: 'synthetic-user-id',
+    $or: [
+      { credentialVersion: 0 },
+      { credentialVersion: { $exists: false } },
+    ],
+  });
+  assert.equal(document.credentialVersion, 1);
+});
+
 test('session repository queries active, unexpired hashed sessions without returning the hash', async () => {
   const now = new Date('2026-12-20T00:00:00.000Z');
   let query;
@@ -113,12 +185,12 @@ test('session repository queries active, unexpired hashed sessions without retur
 test('session repository can update credential versions and revoke sessions', async () => {
   const updates = [];
   const AuthenticationSession = {
-    async updateOne(filter, update) {
-      updates.push({ filter, update });
+    async updateOne(filter, update, options) {
+      updates.push({ filter, update, options });
       return { modifiedCount: 1 };
     },
-    async updateMany(filter, update) {
-      updates.push({ filter, update });
+    async updateMany(filter, update, options) {
+      updates.push({ filter, update, options });
       return { modifiedCount: 2 };
     },
   };
@@ -139,7 +211,40 @@ test('session repository can update credential versions and revoke sessions', as
   assert.equal(updates[1].filter._id, 'synthetic-session-id');
   assert.equal(updates[1].filter.userId, 'synthetic-user-id');
   assert.equal(updates[1].update.$set.credentialVersion, 4);
+  assert.equal(updates[1].options.runValidators, true);
   assert.equal(updates[2].filter.userId, 'synthetic-user-id');
   assert.deepEqual(updates[3].filter._id, { $ne: 'synthetic-session-id' });
   assert.equal(updates[3].update.$set.revokedAt, revokedAt);
+});
+
+test('session credential updates and revocation accept one transaction session', async () => {
+  const calls = [];
+  const AuthenticationSession = {
+    async updateOne(filter, update, options) {
+      calls.push({ filter, update, options });
+      return { modifiedCount: 1 };
+    },
+    async updateMany(filter, update, options) {
+      calls.push({ filter, update, options });
+      return { modifiedCount: 1 };
+    },
+  };
+  const repository = new MongoAuthenticationSessionRepository({ AuthenticationSession });
+  const transaction = { id: 'transaction-1' };
+
+  await repository.updateCredentialVersion(
+    'session-1',
+    'user-1',
+    2,
+    { session: transaction },
+  );
+  await repository.revokeOthersForUser(
+    'user-1',
+    'session-1',
+    new Date('2026-12-20T00:00:00.000Z'),
+    { session: transaction },
+  );
+
+  assert.equal(calls[0].options.session, transaction);
+  assert.equal(calls[1].options.session, transaction);
 });

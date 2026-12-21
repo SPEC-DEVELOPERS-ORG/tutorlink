@@ -1,5 +1,7 @@
 import AuthenticationSession from './infrastructure/models/AuthenticationSession.js';
 import User from './infrastructure/models/User.js';
+import { withDatabaseTransaction } from '../../config/database.js';
+import AuthError from './domain/AuthError.js';
 import createChangeOwnPassword from './application/use-cases/changeOwnPassword.js';
 import createGetCurrentUser from './application/use-cases/getCurrentUser.js';
 import createLoginUser from './application/use-cases/loginUser.js';
@@ -36,7 +38,11 @@ const defaultRateLimits = Object.freeze({
   password: Object.freeze({ windowMs: 15 * 60_000, limit: 5 }),
 });
 
-export default function createAuthModule({ config, models = {} }) {
+export default function createAuthModule({
+  config,
+  models = {},
+  transactionRunner = withDatabaseTransaction,
+}) {
   const settings = config ?? {};
   const UserModel = models.User ?? User;
   const AuthenticationSessionModel = models.AuthenticationSession ?? AuthenticationSession;
@@ -143,19 +149,33 @@ export default function createAuthModule({ config, models = {} }) {
     userId,
     currentSessionId,
     credentialVersion,
+    session,
   }) => {
-    await sessionRepository.updateCredentialVersion(
+    const updatedSessionCount = await sessionRepository.updateCredentialVersion(
       currentSessionId,
       userId,
       credentialVersion,
+      { session },
     );
+    if (updatedSessionCount !== 1) {
+      throw new AuthError({
+        code: 'PASSWORD_CHANGE_CONFLICT',
+        message: 'The password change could not preserve this session. Sign in again and retry.',
+      });
+    }
 
-    return sessionRepository.revokeOthersForUser(userId, currentSessionId);
+    return sessionRepository.revokeOthersForUser(
+      userId,
+      currentSessionId,
+      new Date(),
+      { session },
+    );
   };
   const changeOwnPassword = createChangeOwnPassword({
     userRepository,
     passwordHasher,
     revokeSessions: revokePasswordChangeSessions,
+    withTransaction: transactionRunner,
   });
   const revokeUserSessions = createRevokeUserSessions({ sessionRepository });
   const authenticate = createAuthenticate({

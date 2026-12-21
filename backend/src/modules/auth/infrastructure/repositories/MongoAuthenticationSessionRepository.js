@@ -50,11 +50,16 @@ export default class MongoAuthenticationSessionRepository extends Authentication
     return result.modifiedCount;
   }
 
-  async updateCredentialVersion(sessionId, userId, credentialVersion) {
+  async updateCredentialVersion(
+    sessionId,
+    userId,
+    credentialVersion,
+    { session } = {},
+  ) {
     const result = await this.AuthenticationSession.updateOne(
       { _id: sessionId, userId, revokedAt: null },
       { $set: { credentialVersion } },
-      { runValidators: true },
+      { runValidators: true, ...(session ? { session } : {}) },
     );
     return result.modifiedCount;
   }
@@ -67,10 +72,16 @@ export default class MongoAuthenticationSessionRepository extends Authentication
     return result.modifiedCount;
   }
 
-  async revokeOthersForUser(userId, currentSessionId, revokedAt = new Date()) {
+  async revokeOthersForUser(
+    userId,
+    currentSessionId,
+    revokedAt = new Date(),
+    { session } = {},
+  ) {
     const result = await this.AuthenticationSession.updateMany(
       { userId, _id: { $ne: currentSessionId }, revokedAt: null },
       { $set: { revokedAt } },
+      session ? { session } : undefined,
     );
     return result.modifiedCount;
   }

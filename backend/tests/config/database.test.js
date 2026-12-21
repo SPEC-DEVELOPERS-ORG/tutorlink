@@ -71,3 +71,36 @@ test("database connection uses the configured server selection timeout", async (
     { serverSelectionTimeoutMS: configuredTimeout },
   ]);
 });
+
+test("database transaction wrapper commits and ends its client session", async () => {
+  const originalStartSession = mongoose.startSession;
+  const events = [];
+  const transactionSession = { id: "transaction-1" };
+
+  mongoose.startSession = async () => ({
+    id: transactionSession.id,
+    async withTransaction(work) {
+      events.push("begin");
+      await work();
+      events.push("commit");
+    },
+    async endSession() {
+      events.push("end");
+    },
+  });
+
+  try {
+    const { withDatabaseTransaction } = await import(
+      `../../src/config/database.js?transaction-test=${Date.now()}`
+    );
+    const result = await withDatabaseTransaction(async (session) => {
+      assert.equal(session.id, transactionSession.id);
+      return "transaction-result";
+    });
+
+    assert.equal(result, "transaction-result");
+    assert.deepEqual(events, ["begin", "commit", "end"]);
+  } finally {
+    mongoose.startSession = originalStartSession;
+  }
+});

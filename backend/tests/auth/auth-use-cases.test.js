@@ -476,6 +476,55 @@ test('password change verifies the current password, updates the hash, and revok
   }]);
 });
 
+test('password replacement and session synchronization receive the same transaction', async () => {
+  const transaction = { id: 'transaction-1' };
+  let updateOptions;
+  let revokeInput;
+  const changeOwnPassword = createChangeOwnPassword({
+    userRepository: {
+      findPasswordCredentials: async () => ({
+        id: 'parent-1',
+        passwordHash: 'hash:old-password',
+        status: 'active',
+        credentialVersion: 4,
+      }),
+      updatePassword: async (userId, passwordHash, options) => {
+        updateOptions = { userId, passwordHash, ...options };
+        return { id: userId, credentialVersion: 5 };
+      },
+    },
+    passwordHasher: {
+      verify: async (hash, password) => hash === `hash:${password}`,
+      hash: async () => 'hash:new-password',
+    },
+    revokeSessions: async (input) => {
+      revokeInput = input;
+      return 1;
+    },
+    withTransaction: async (work) => work(transaction),
+  });
+
+  await changeOwnPassword({
+    userId: 'parent-1',
+    currentPassword: 'old-password',
+    newPassword: 'new-password',
+    currentSessionId: 'session-1',
+  });
+
+  assert.deepEqual(updateOptions, {
+    userId: 'parent-1',
+    passwordHash: 'hash:new-password',
+    session: transaction,
+    expectedCredentialVersion: 4,
+  });
+  assert.deepEqual(revokeInput, {
+    userId: 'parent-1',
+    currentSessionId: 'session-1',
+    credentialVersion: 5,
+    session: transaction,
+  });
+});
+
 test('password change rejects an incorrect current password and password reuse', async () => {
   const baseDependencies = {
     userRepository: {
