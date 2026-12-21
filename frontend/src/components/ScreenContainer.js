@@ -16,6 +16,8 @@ export function ScreenContainer({ children, scroll = true, style }) {
       <ScrollView
         contentContainerStyle={[styles.scrollContent, style]}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="interactive"
       >
         {children}
       </ScrollView>
