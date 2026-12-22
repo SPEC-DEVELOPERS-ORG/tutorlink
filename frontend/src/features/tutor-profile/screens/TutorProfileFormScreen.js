@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Alert, Text } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Text } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { ScreenContainer } from '../../../components/ScreenContainer';
 import { AppInput } from '../../../components/AppInput';
 import { AppSelect } from '../../../components/AppSelect';
@@ -9,6 +10,8 @@ import { LoadingState } from '../../../components/LoadingState';
 import { tutorProfileApi } from '../services/tutorProfileApi';
 import { validateTutorProfile } from '../../../utils/validators';
 import { JIMMA_NEIGHBORHOODS, SUBJECTS, GRADE_LEVELS, LANGUAGES, SCHEDULES } from '../../../config/constants';
+import { useAuth } from '../../../context/AuthContext';
+import { authStorage } from '../../../services/authStorage';
 
 const TUTOR_CATEGORIES = [
   { value: 'CurrentUniversityStudent', label: 'Current university student' },
@@ -19,6 +22,7 @@ const TUTOR_CATEGORIES = [
 const blank = { category: '', neighborhood: '', subjects: [], gradeLevels: [], languages: [], availability: [], hourlyRateEtb: '', education: '', experienceYears: '', bio: '' };
 
 export function TutorProfileFormScreen({ navigation }) {
+  const { user } = useAuth();
   const [form, setForm] = useState(blank);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(true);
@@ -26,12 +30,20 @@ export function TutorProfileFormScreen({ navigation }) {
   const [message, setMessage] = useState('');
   const [profileExists, setProfileExists] = useState(false);
   const [profileResolved, setProfileResolved] = useState(false);
-  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  useEffect(() => {
-    let active = true;
+  const requestGeneration = useRef(0);
+  const ownerToken = useRef(null);
+  const operationGeneration = useRef(0);
+  const set = (key, value) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setErrors((current) => ({ ...current, [key]: undefined }));
+    setMessage('');
+  };
+  const loadProfile = useCallback(async () => {
+    const generation = ++operationGeneration.current;
+    ownerToken.current = await authStorage.getAccessToken();
     tutorProfileApi.get()
       .then((data) => {
-        if (!active) return;
+        if (operationGeneration.current !== generation) return;
         if (data) {
           setProfileExists(true);
           setProfileResolved(true);
@@ -48,20 +60,34 @@ export function TutorProfileFormScreen({ navigation }) {
         }
       })
       .catch((e) => {
-        if (!active) return;
+        if (operationGeneration.current !== generation) return;
         setProfileResolved(false);
         setMessage(e.isEndpointUnavailable
           ? 'Tutor profile service is unavailable.'
           : e.message);
       })
-      .finally(() => active && setLoading(false));
-    return () => { active = false; };
+      .finally(() => {
+        if (operationGeneration.current === generation) setLoading(false);
+      });
   }, []);
+  useEffect(() => {
+    loadProfile();
+    return () => { operationGeneration.current += 1; };
+  }, []);
+  useFocusEffect(useCallback(() => {
+    loadProfile();
+  }, [loadProfile]));
   const save = async () => {
     const next = validateTutorProfile(form); setErrors(next); setMessage('');
     if (Object.keys(next).length) return;
     setSaving(true);
     try {
+      const initiatingToken = await authStorage.getAccessToken();
+      if (!ownerToken.current) ownerToken.current = initiatingToken;
+      if (ownerToken.current !== initiatingToken) {
+        setMessage('Your tutor session changed. Reopen this profile before saving.');
+        return;
+      }
       const payload = {
         ...form,
         hourlyRateEtb: Number(form.hourlyRateEtb),
@@ -88,11 +114,8 @@ export function TutorProfileFormScreen({ navigation }) {
     <AppSelect
       label="Tutor eligibility category"
       value={form.category}
-      options={TUTOR_CATEGORIES.map((category) => category.label)}
-      onChange={(label) => {
-        const selected = TUTOR_CATEGORIES.find((category) => category.label === label);
-        set('category', selected?.value || '');
-      }}
+      options={TUTOR_CATEGORIES}
+      onChange={(value) => set('category', value)}
       error={errors.category}
     />
     <AppSelect label="Jimma neighborhood" value={form.neighborhood} options={JIMMA_NEIGHBORHOODS} onChange={(v) => set('neighborhood', v)} error={errors.neighborhood} />
