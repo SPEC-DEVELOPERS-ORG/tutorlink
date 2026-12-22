@@ -36,27 +36,27 @@ async function readJson(response) {
   } catch {
     return null;
   }
+}
 
-  async function refreshViaAdminApi() {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
-    try {
-      const response = await fetch(`${ENV.API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          Accept: 'application/json',
-          'x-client-type': 'dashboard',
-        },
-        signal: controller.signal,
-      });
-      const body = await readJson(response);
-      if (!response.ok) throw new Error(body?.message || 'Unable to refresh the session.');
-      const data = body?.data ?? {};
-      if (data.accessToken) dashboardSession.setAccessToken(data.accessToken);
-      if (data.csrfToken) dashboardSession.setCsrfToken(data.csrfToken);
-      return data;
-    }
+async function refreshViaAdminApi() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${ENV.API_BASE_URL}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'x-client-type': 'dashboard',
+      },
+      signal: controller.signal,
+    });
+    const body = await readJson(response);
+    if (!response.ok) throw new Error(body?.message || 'Unable to refresh the session.');
+    const data = body?.data ?? {};
+    if (data.accessToken) dashboardSession.setAccessToken(data.accessToken);
+    if (data.csrfToken) dashboardSession.setCsrfToken(data.csrfToken);
+    return data;
   }
 }
 
