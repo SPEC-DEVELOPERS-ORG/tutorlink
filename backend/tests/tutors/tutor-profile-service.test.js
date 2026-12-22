@@ -90,6 +90,21 @@ test('minor edits publish immediately; material edits use a ProfileRevision', as
   assert.equal(context.profile.publishedProfile.institution, 'Jimma University');
 });
 
+test('PATCH rejects non-numeric rate amounts and unsupported nested public fields', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, save: async () => {} } });
+  for (const [input, expectedField] of [
+    [{ rates: { amount: '120', pricingUnit: 'hour', currency: 'ETB' } }, 'rates.amount'],
+    [{ rates: { amount: 120, pricingUnit: 'hour', currency: 'ETB', internalNote: 'private' } }, 'rates.internalNote'],
+    [{ availability: [{ dayOfWeek: 'Monday', startTime: '09:00', endTime: '10:00', internalNote: 'private' }] }, 'availability[0].internalNote'],
+  ]) {
+    await assert.rejects(
+      context.service.update(context.userId, input),
+      (error) => error.code === 'VALIDATION_FAILED' && error.errors.some((entry) => entry.field === expectedField),
+    );
+  }
+  assert.equal(context.profile.publishedProfile.rates.amount, 100);
+});
+
 test('name changes remain pending until approval, then update User and published snapshot', async () => {
   const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
   const revision = await context.service.update(context.userId, { fullName: 'New Name' });

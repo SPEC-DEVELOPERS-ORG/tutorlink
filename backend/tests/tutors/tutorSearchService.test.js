@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import createTutorSearchService, { buildFilter, sortStage } from '../../src/modules/tutors/application/tutorSearchService.js';
+import createTutorSearchService, { buildFilter, normalizeRateStage, sortStage } from '../../src/modules/tutors/application/tutorSearchService.js';
 import { validateTutorSearchQuery } from '../../src/modules/tutors/presentation/tutorSearchValidation.js';
 
 test('search validation normalizes filters and defaults pagination', () => {
@@ -30,7 +30,7 @@ test('search filters use published fields and require availability windows to co
     'publishedProfile.serviceAreas': 'Ginjo',
     'publishedProfile.languages': 'English',
     'publishedProfile.gender': 'Female',
-    'publishedProfile.rates.amount': { $gte: 100, $lte: 300 },
+    searchRateAmount: { $gte: 100, $lte: 300 },
     'publishedProfile.availability': {
       $elemMatch: { dayOfWeek: 'Monday', startTime: { $lte: '09:00' }, endTime: { $gte: '10:00' } },
     },
@@ -38,8 +38,8 @@ test('search filters use published fields and require availability windows to co
 });
 
 test('sort modes are allow-listed and have a stable id tie-breaker', () => {
-  assert.deepEqual(sortStage('lowestPrice'), { 'publishedProfile.rates.amount': 1, _id: 1 });
-  assert.deepEqual(sortStage('highestPrice'), { 'publishedProfile.rates.amount': -1, _id: 1 });
+  assert.deepEqual(sortStage('lowestPrice'), { searchRateAmount: 1, _id: 1 });
+  assert.deepEqual(sortStage('highestPrice'), { searchRateAmount: -1, _id: 1 });
   assert.deepEqual(sortStage('experience'), { 'publishedProfile.experienceYears': -1, _id: 1 });
   assert.deepEqual(sortStage('rating'), { 'publishedProfile.ratingAvg': -1, 'publishedProfile.ratingCount': -1, _id: 1 });
   assert.deepEqual(sortStage(undefined), { completedEngagements: -1, hasReviews: -1, 'publishedProfile.ratingAvg': -1, _id: 1 });
@@ -58,6 +58,8 @@ test('search returns a public allow-listed DTO and effective pagination', async 
             credentialStatus: 'Verified',
             publishedProfile: {
               fullName: 'Tutor One', subjects: ['Mathematics'], ratingAvg: 4.5, ratingCount: 2,
+              rates: { amount: '120', pricingUnit: 'hour', currency: 'ETB', internalNote: 'private' },
+              availability: [{ dayOfWeek: 'Monday', startTime: '09:00', endTime: '10:00', internalNote: 'private' }],
               phoneNumber: '+251900000000', serviceAddress: 'private', adminNotes: 'private',
             },
           }],
@@ -71,6 +73,8 @@ test('search returns a public allow-listed DTO and effective pagination', async 
     data: [{
       id: '65b000000000000000000001', credentialStatus: 'Verified',
       fullName: 'Tutor One', subjects: ['Mathematics'], ratingAvg: 4.5, ratingCount: 2,
+      rates: { amount: 120, pricingUnit: 'hour', currency: 'ETB' },
+      availability: [{ dayOfWeek: 'Monday', startTime: '09:00', endTime: '10:00' }],
     }],
     pagination: { page: 2, limit: 1, totalItems: 3, totalPages: 3 },
   });
@@ -78,4 +82,20 @@ test('search returns a public allow-listed DTO and effective pagination', async 
   assert.equal(capturedPipeline[1].$lookup.from, 'users');
   assert.equal(capturedPipeline[2].$match['eligibleOwner.0'].$exists, true);
   assert.equal(capturedPipeline[3].$facet.data[0].$lookup.from, 'tutoringRequests');
+});
+
+test('budget filters and price sorts normalize legacy string amounts before querying', async () => {
+  let capturedPipeline;
+  const service = createTutorSearchService({
+    TutorProfile: {
+      aggregate(pipeline) {
+        capturedPipeline = pipeline;
+        return { exec: async () => [{ metadata: [], data: [] }] };
+      },
+    },
+  });
+  await service.search(validateTutorSearchQuery({ minRate: '100', maxRate: '150', sort: 'lowestPrice' }));
+  assert.deepEqual(capturedPipeline[0], normalizeRateStage());
+  assert.deepEqual(capturedPipeline[1].$match.searchRateAmount, { $gte: 100, $lte: 150 });
+  assert.deepEqual(capturedPipeline[4].$facet.data[0].$sort, { searchRateAmount: 1, _id: 1 });
 });
