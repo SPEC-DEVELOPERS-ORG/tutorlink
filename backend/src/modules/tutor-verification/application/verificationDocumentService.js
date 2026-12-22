@@ -97,6 +97,7 @@ export default function createVerificationDocumentService({
   TutorProfile,
   VerificationDocument,
   StorageCleanupJob,
+  ProfileRevision,
   Report,
   Review,
   storage,
@@ -108,7 +109,7 @@ export default function createVerificationDocumentService({
 
   async function getTutor(userId) {
     const tutor = await TutorProfile.findOne({ userId })
-      .select('_id category')
+      .select('_id category currentRevisionId')
       .lean()
       .exec();
     if (!tutor) {
@@ -119,6 +120,20 @@ export default function createVerificationDocumentService({
       });
     }
     return tutor;
+  }
+
+  async function getUploadCategory(tutor) {
+    if (!ProfileRevision || !tutor.currentRevisionId) return tutor.category;
+    const revision = await ProfileRevision.findOne({
+      _id: tutor.currentRevisionId,
+      tutorId: tutor._id,
+      revisionType: { $in: ['InitialSubmission', 'MaterialUpdate'] },
+      status: { $in: ['Draft', 'CorrectionRequested'] },
+    })
+      .select('proposedProfile.category')
+      .lean()
+      .exec();
+    return revision?.proposedProfile?.category ?? tutor.category;
   }
 
   async function listOwnDocuments(userId) {
@@ -284,6 +299,23 @@ export default function createVerificationDocumentService({
     );
   }
 
+  async function recordCleanupFailure(job, claimToken, reasonCode) {
+    const attemptCount = job.attemptCount + 1;
+    const terminal = attemptCount >= 8;
+    const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
+    await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken }, {
+      $set: {
+        status: terminal ? 'NeedsReview' : 'Pending',
+        attemptCount,
+        nextAttemptAt: new Date(Date.now() + delayMs),
+        lastErrorCode: reasonCode,
+        claimToken: null,
+        claimExpiresAt: null,
+      },
+    });
+    if (terminal) console.error('Document storage cleanup requires operator review.');
+  }
+
   async function markDeleted(documentId) {
     await VerificationDocument.updateOne(
       { _id: documentId },
@@ -392,21 +424,36 @@ export default function createVerificationDocumentService({
 
       try {
         await storage.delete({ objectKey: job.objectKey });
-        await VerificationDocument.updateOne(
-          { storageKey: job.objectKey },
-          { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
-        );
-        await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken },
-          { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } });
       } catch {
-        const attemptCount = job.attemptCount + 1;
-        const terminal = attemptCount >= 8;
-        const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
-        await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken }, {
-          $set: { status: terminal ? 'NeedsReview' : 'Pending', attemptCount,
-            nextAttemptAt: new Date(Date.now() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED', claimToken: null, claimExpiresAt: null },
+        await recordCleanupFailure(job, claimToken, 'STORAGE_DELETE_FAILED');
+        processed += 1;
+        continue;
+      }
+
+      try {
+        if (typeof withDatabaseTransaction !== 'function') {
+          throw new Error('A database transaction is required to finalize document cleanup.');
+        }
+        await withDatabaseTransaction(async (session) => {
+          const documentResult = await VerificationDocument.updateOne(
+            { storageKey: job.objectKey },
+            { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
+            { session },
+          );
+          if (documentResult.modifiedCount !== 1) {
+            throw new Error('The deleted document metadata could not be finalized.');
+          }
+          const jobResult = await StorageCleanupJob.updateOne(
+            { _id: job._id, status: 'Processing', claimToken },
+            { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } },
+            { session },
+          );
+          if (jobResult.modifiedCount !== 1) {
+            throw new Error('The cleanup job claim changed before completion.');
+          }
         });
-        if (terminal) console.error('Document storage cleanup requires operator review.');
+      } catch {
+        await recordCleanupFailure(job, claimToken, 'CLEANUP_FINALIZATION_FAILED');
       }
       processed += 1;
     }
@@ -417,10 +464,11 @@ export default function createVerificationDocumentService({
   async function uploadOwnDocument(userId, { file, documentType }) {
     if (!isConfigured()) throw storageUnavailable();
     const tutor = await getTutor(userId);
+    const category = await getUploadCategory(tutor);
     const fileMetadata = validateDocumentUpload({
       file,
       documentType,
-      category: tutor.category,
+      category,
       maxBytes: maxUploadBytes,
     });
 

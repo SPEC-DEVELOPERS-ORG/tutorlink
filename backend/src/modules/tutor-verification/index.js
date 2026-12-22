@@ -1,4 +1,5 @@
 import TutorProfile from '../tutors/infrastructure/models/TutorProfile.js';
+import ProfileRevision from '../tutors/infrastructure/models/ProfileRevision.js';
 import VerificationDocument from './infrastructure/models/VerificationDocument.js';
 import StorageCleanupJob from './infrastructure/models/StorageCleanupJob.js';
 import Report from '../administration/infrastructure/models/Report.js';
@@ -27,6 +28,7 @@ export default function createTutorVerificationModule({
   const storageAdapter = storage ?? createSupabaseStorageAdapter(config?.storage ?? {});
   const service = createVerificationDocumentService({
     TutorProfile: models.TutorProfile ?? TutorProfile,
+    ProfileRevision: models.ProfileRevision ?? ProfileRevision,
     VerificationDocument: models.VerificationDocument ?? VerificationDocument,
     StorageCleanupJob: models.StorageCleanupJob ?? StorageCleanupJob,
     Report: models.Report ?? Report,

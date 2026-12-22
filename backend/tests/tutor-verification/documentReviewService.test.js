@@ -27,6 +27,8 @@ function setup(seed = [], {
   cleanupSeed = [],
   activeUserHold = false,
   activeReviewHold = false,
+  activeRevision = null,
+  failCleanupCompletionOnce = false,
 } = {}) {
   const documents = seed.map((document) => ({ ...document }));
   const cleanupJobs = cleanupSeed.map((job) => ({ ...job }));
@@ -35,6 +37,7 @@ function setup(seed = [], {
   const reportQueries = [];
   const deletedObjects = [];
   const cleanupWrites = [];
+  let failCompletion = failCleanupCompletionOnce;
   const VerificationDocument = {
     find(filter) {
       findQueries.push(filter);
@@ -63,7 +66,8 @@ function setup(seed = [], {
         return document;
       }, sessions);
     },
-    async updateOne(filter, update) {
+    async updateOne(filter, update, options) {
+      if (options?.session) sessions.push(options.session);
       const document = documents.find((entry) =>
         (filter.storageKey ? entry.storageKey === filter.storageKey : String(entry._id) === String(filter._id)),
       );
@@ -87,6 +91,10 @@ function setup(seed = [], {
     async updateOne(filter, update, options) {
       if (options?.session) sessions.push(options.session);
       cleanupWrites.push({ filter, update, options });
+      if (failCompletion && update.$set?.status === 'Completed') {
+        failCompletion = false;
+        throw new Error('Simulated job completion write failure.');
+      }
       const job = cleanupJobs.find((entry) =>
         filter.objectKey
           ? entry.objectKey === filter.objectKey
@@ -101,8 +109,25 @@ function setup(seed = [], {
     },
   };
   const TutorProfile = {
+    findOne() {
+      return createQuery(() => ({
+        _id: tutorId,
+        userId,
+        category: 'CurrentUniversityStudent',
+        currentRevisionId: activeRevision ? 'revision-1' : null,
+      }), sessions);
+    },
     findById(id) {
       return createQuery(() => String(id) === tutorId ? { _id: tutorId, userId } : null, sessions);
+    },
+  };
+  const ProfileRevision = {
+    findOne(filter) {
+      return createQuery(() => {
+        if (!activeRevision || String(filter._id) !== 'revision-1' || String(filter.tutorId) !== tutorId) return null;
+        if (!filter.revisionType.$in.includes(activeRevision.revisionType) || !filter.status.$in.includes(activeRevision.status)) return null;
+        return activeRevision;
+      }, sessions);
     },
   };
   const Review = {
@@ -117,16 +142,29 @@ function setup(seed = [], {
     },
   };
   const storage = {
+    isConfigured: true,
     async delete({ objectKey }) { deletedObjects.push(objectKey); },
   };
   const service = createVerificationDocumentService({
     TutorProfile,
+    ProfileRevision,
     VerificationDocument,
     StorageCleanupJob,
     Report,
     Review,
     storage,
     maxUploadBytes: 10 * 1024 * 1024,
+    withDatabaseTransaction: async (work) => {
+      const documentsBefore = structuredClone(documents);
+      const cleanupBefore = structuredClone(cleanupJobs);
+      try {
+        return await work(session);
+      } catch (error) {
+        documents.splice(0, documents.length, ...documentsBefore);
+        cleanupJobs.splice(0, cleanupJobs.length, ...cleanupBefore);
+        throw error;
+      }
+    },
   });
   return {
     service,
@@ -139,6 +177,7 @@ function setup(seed = [], {
     cleanupWrites,
     setActiveUserHold(value) { activeUserHold = value; },
     setActiveReviewHold(value) { activeReviewHold = value; },
+    setCleanupJobDue() { cleanupJobs[0].nextAttemptAt = new Date(Date.now() - 1); },
   };
 }
 
@@ -355,4 +394,59 @@ test('runCleanupBatch rechecks a direct tutor report hold immediately before del
   assert.deepEqual(context.deletedObjects, []);
   assert.equal(context.cleanupJobs[0].lastErrorCode, 'RETENTION_HOLD_ACTIVE');
   assert.equal(context.reportQueries[0].targetId, userId);
+});
+
+test('runCleanupBatch retries after an atomic cleanup-finalization failure', async () => {
+  const objectKey = `tutors/${tutorId}/${oldDocumentId}`;
+  const context = setup([
+    document(oldDocumentId, tutorId, { storageState: 'CleanupPending' }),
+  ], {
+    cleanupSeed: [{
+      _id: 'cleanup-finalize-retry',
+      objectKey,
+      reason: 'Removal',
+      status: 'Pending',
+      attemptCount: 0,
+      nextAttemptAt: new Date(Date.now() - 1),
+    }],
+    failCleanupCompletionOnce: true,
+  });
+
+  await context.service.runCleanupBatch();
+
+  assert.equal(context.documents[0].storageState, 'CleanupPending');
+  assert.equal(context.cleanupJobs[0].status, 'Pending');
+  assert.equal(context.cleanupJobs[0].lastErrorCode, 'CLEANUP_FINALIZATION_FAILED');
+  assert.deepEqual(context.deletedObjects, [objectKey]);
+
+  context.setCleanupJobDue();
+  await context.service.runCleanupBatch();
+
+  assert.equal(context.documents[0].storageState, 'Deleted');
+  assert.equal(context.cleanupJobs[0].status, 'Completed');
+  assert.deepEqual(context.deletedObjects, [objectKey, objectKey]);
+  assert.ok(context.cleanupWrites.some((write) => write.options?.session === session));
+});
+
+test('document upload validates against the active editable initial revision category', async () => {
+  const context = setup([], {
+    activeRevision: {
+      revisionType: 'InitialSubmission',
+      status: 'Draft',
+      proposedProfile: { category: 'UniversityGraduate' },
+    },
+  });
+
+  await assert.rejects(
+    context.service.uploadOwnDocument(userId, {
+      file: {
+        originalname: 'proof.pdf',
+        mimetype: 'application/pdf',
+        buffer: Buffer.from('%PDF-1.7 sample'),
+        size: 15,
+      },
+      documentType: 'StudentEnrollmentProof',
+    }),
+    { code: 'DOCUMENT_TYPE_NOT_ALLOWED' },
+  );
 });
