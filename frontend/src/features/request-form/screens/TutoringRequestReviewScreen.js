@@ -4,10 +4,11 @@ import { ScreenContainer } from '../../../components/ScreenContainer';
 import { Card } from '../../../components/Card';
 import { AppButton } from '../../../components/AppButton';
 import { tokens } from '../../../theme/tokens';
-import { t, getErrorMessage } from '../../../i18n';
+import { t } from '../../../i18n';
 import { submitTutoringRequest } from '../services/requestFormApi';
+import { getRequestFormErrorMessage } from '../utils/getRequestFormErrorMessage';
 
-export function TutoringRequestReviewScreen({ navigation, route, onSubmit }) {
+export function TutoringRequestReviewScreen({ navigation, route }) {
   const values = route?.params?.values || {};
   const tutorName = route?.params?.tutorName || '';
   const [submitting, setSubmitting] = useState(false);
@@ -18,11 +19,10 @@ export function TutoringRequestReviewScreen({ navigation, route, onSubmit }) {
     setError(null);
     setSubmitting(true);
     try {
-      const submitFn = typeof onSubmit === 'function' ? onSubmit : submitTutoringRequest;
-      await submitFn(values);
+      await submitTutoringRequest(values);
       setSubmitted(true);
     } catch (err) {
-      setError(getErrorMessage(err?.code));
+      setError(getRequestFormErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -109,6 +109,7 @@ export function TutoringRequestReviewScreen({ navigation, route, onSubmit }) {
         <AppButton
           title={submitting ? t('requestForm.submittingButton') : t('requestForm.submitButton')}
           loading={submitting}
+          disabled={submitting}
           onPress={handleSubmit}
         />
         <AppButton

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getReferenceOptions } from '../../../services/referenceApi';
-import { submitTutoringRequest } from '../services/requestFormApi';
+import {
+  getRequestReferenceOptions,
+  submitTutoringRequest,
+} from '../services/requestFormApi';
 import { validateTutoringRequest } from '../utils/validateTutoringRequest';
-import { getErrorMessage } from '../../../i18n';
+import { getRequestFormErrorMessage } from '../utils/getRequestFormErrorMessage';
 
-export function useTutoringRequestForm({ tutorId, initialValues = {}, loadReference, submitFn } = {}) {
+export function useTutoringRequestForm({ tutorId, initialValues = {} } = {}) {
   const [values, setValues] = useState({
     tutorId: tutorId || initialValues.tutorId || '',
     learnerGradeLevel: initialValues.learnerGradeLevel || '',
@@ -20,8 +22,6 @@ export function useTutoringRequestForm({ tutorId, initialValues = {}, loadRefere
     gradeLevels: [],
     subjects: [],
     neighborhoods: [],
-    languages: [],
-    schedules: [],
   });
   const [loadingReference, setLoadingReference] = useState(true);
   const [referenceError, setReferenceError] = useState(null);
@@ -34,21 +34,13 @@ export function useTutoringRequestForm({ tutorId, initialValues = {}, loadRefere
     setLoadingReference(true);
     setReferenceError(null);
     try {
-      const loader = typeof loadReference === 'function' ? loadReference : getReferenceOptions;
-      const options = await loader();
-      setReferenceOptions({
-        gradeLevels: Array.isArray(options?.gradeLevels) ? options.gradeLevels : [],
-        subjects: Array.isArray(options?.subjects) ? options.subjects : [],
-        neighborhoods: Array.isArray(options?.neighborhoods) ? options.neighborhoods : [],
-        languages: Array.isArray(options?.languages) ? options.languages : [],
-        schedules: Array.isArray(options?.schedules) ? options.schedules : [],
-      });
+      setReferenceOptions(await getRequestReferenceOptions());
     } catch (err) {
-      setReferenceError(getErrorMessage(err?.code));
+      setReferenceError(getRequestFormErrorMessage(err));
     } finally {
       setLoadingReference(false);
     }
-  }, [loadReference]);
+  }, []);
 
   useEffect(() => {
     load();
@@ -81,25 +73,17 @@ export function useTutoringRequestForm({ tutorId, initialValues = {}, loadRefere
 
     setSubmitting(true);
     try {
-      const runner = typeof submitFn === 'function' ? submitFn : submitTutoringRequest;
-      const created = await runner(values);
+      const created = await submitTutoringRequest(values);
       setSubmittedRequest(created);
       return { ok: true, request: created };
     } catch (err) {
-      const message = getErrorMessage(err?.code);
+      const message = getRequestFormErrorMessage(err);
       setSubmitError(message);
-      if (Array.isArray(err?.details || err?.errors)) {
-        const mapped = {};
-        (err.details || err.errors).forEach((detail) => {
-          if (detail?.field) mapped[detail.field] = detail.message || message;
-        });
-        if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
-      }
       return { ok: false, error: message };
     } finally {
       setSubmitting(false);
     }
-  }, [values, referenceOptions, submitFn]);
+  }, [values, referenceOptions]);
 
   return {
     values,

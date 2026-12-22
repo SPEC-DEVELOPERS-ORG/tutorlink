@@ -12,15 +12,14 @@ import { tokens } from '../../../theme/tokens';
 import { t } from '../../../i18n';
 import { useTutoringRequestForm } from '../hooks/useTutoringRequestForm';
 
-export function TutoringRequestFormScreen({ navigation, route, controller }) {
+export function TutoringRequestFormScreen({ navigation, route }) {
   const tutorId = route?.params?.tutorId || '';
   const tutorName = route?.params?.tutorName || '';
 
-  const fallbackController = useTutoringRequestForm({
+  const form = useTutoringRequestForm({
     tutorId,
     initialValues: route?.params?.initialValues,
   });
-  const form = controller || fallbackController;
 
   const {
     values,
@@ -157,12 +156,11 @@ export function TutoringRequestFormScreen({ navigation, route, controller }) {
           error={fieldErrors.preferredSchedule}
         />
 
-        <AppSelect
+        <AppInput
           label={t('requestForm.languagePreferenceLabel')}
-          options={referenceOptions.languages}
           value={values.languagePreference}
           placeholder={t('common.optional')}
-          onChange={(val) => setField('languagePreference', val)}
+          onChangeText={(text) => setField('languagePreference', text)}
         />
 
         <ChipSelector

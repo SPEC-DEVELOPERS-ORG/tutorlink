@@ -1,90 +1,94 @@
+jest.mock('../src/services/apiClient', () => ({
+  apiRequest: jest.fn(),
+}));
+
+import { apiRequest } from '../src/services/apiClient';
 import {
   buildTutoringRequestPayload,
+  getRequestReferenceOptions,
   submitTutoringRequest,
 } from '../src/features/request-form/services/requestFormApi';
-import {
-  mockRequestFormApi,
-  resetMockRequests,
-} from '../src/features/request-form/services/requestFormApi.mock';
+
+const validValues = {
+  tutorId: 'tutor-1',
+  learnerGradeLevel: 'Grade 9-10',
+  subjects: ['Mathematics'],
+  academicNeeds: 'Algebra help',
+  neighborhood: 'Jiren',
+  preferredSchedule: 'Weekends',
+};
 
 describe('requestFormApi', () => {
   beforeEach(() => {
-    resetMockRequests();
+    jest.clearAllMocks();
   });
 
-  it('builds request payload without serviceAddress or exact home address', () => {
-    const payload = buildTutoringRequestPayload({
-      tutorId: ' tutor-1 ',
-      learnerGradeLevel: 'Grade 9-10',
+  it('loads required options from the documented reference endpoint', async () => {
+    const options = {
+      gradeLevels: ['Grade 9-10'],
       subjects: ['Mathematics'],
+      neighborhoods: ['Jiren'],
+    };
+    apiRequest.mockResolvedValue(options);
+
+    await expect(getRequestReferenceOptions()).resolves.toEqual(options);
+    expect(apiRequest).toHaveBeenCalledWith('/reference', { method: 'GET' });
+  });
+
+  it('rejects a malformed reference response instead of substituting local lists', async () => {
+    apiRequest.mockResolvedValue({ subjects: ['Mathematics'] });
+
+    await expect(getRequestReferenceOptions()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('builds a request payload without an exact address or unrelated fields', () => {
+    const payload = buildTutoringRequestPayload({
+      ...validValues,
       academicNeeds: ' Algebra help ',
-      neighborhood: 'Jiren',
+      neighborhood: ' Jiren ',
       preferredSchedule: ' Weekends ',
       languagePreference: ' Amharic ',
       tutorGenderPreference: 'No preference',
       additionalRequirements: '   ',
-      serviceAddress: 'House 42, Secret Street',
+      serviceAddress: 'Exact private address',
+      parentPhone: '+251900000000',
     });
 
     expect(payload).toEqual({
-      tutorId: 'tutor-1',
-      learnerGradeLevel: 'Grade 9-10',
-      subjects: ['Mathematics'],
+      ...validValues,
       academicNeeds: 'Algebra help',
       neighborhood: 'Jiren',
       preferredSchedule: 'Weekends',
       languagePreference: 'Amharic',
     });
     expect(payload).not.toHaveProperty('serviceAddress');
+    expect(payload).not.toHaveProperty('parentPhone');
     expect(payload).not.toHaveProperty('tutorGenderPreference');
-    expect(payload).not.toHaveProperty('additionalRequirements');
   });
 
-  it('submits a tutoring request via POST /requests and rejects duplicate pending requests with 409', async () => {
-    const values = {
-      tutorId: 'tutor-1',
-      learnerGradeLevel: 'Grade 9-10',
-      subjects: ['Mathematics'],
-      academicNeeds: 'Algebra help',
-      neighborhood: 'Jiren',
-      preferredSchedule: 'Weekends',
-    };
+  it('submits the documented payload to POST /requests and returns API data', async () => {
+    const created = { id: 'request-1', status: 'Pending' };
+    apiRequest.mockResolvedValue(created);
 
-    const created = await submitTutoringRequest(values, mockRequestFormApi);
-    expect(created).toMatchObject({
-      tutorId: 'tutor-1',
-      status: 'Pending',
-      subjects: ['Mathematics'],
-    });
-    expect(created).not.toHaveProperty('serviceAddress');
+    await expect(
+      submitTutoringRequest({
+        ...validValues,
+        serviceAddress: 'Exact private address',
+      }),
+    ).resolves.toEqual(created);
 
-    await expect(submitTutoringRequest(values, mockRequestFormApi)).rejects.toMatchObject({
-      status: 409,
-      code: 'CONFLICT',
+    expect(apiRequest).toHaveBeenCalledWith('/requests', {
+      method: 'POST',
+      body: buildTutoringRequestPayload(validValues),
     });
   });
 
-  it('calls global fetch with /api/v1/requests when no test runner is injected', async () => {
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 201,
-      headers: { get: () => 'application/json' },
-      json: async () => ({ success: true, data: { id: 'req-99', status: 'Pending' } }),
-    });
+  it('preserves API errors for the form to localize', async () => {
+    const networkError = new Error('Network unavailable');
+    apiRequest.mockRejectedValue(networkError);
 
-    const created = await submitTutoringRequest({
-      tutorId: 'tutor-1',
-      learnerGradeLevel: 'Grade 9-10',
-      subjects: ['Mathematics'],
-      academicNeeds: 'Algebra help',
-      neighborhood: 'Jiren',
-      preferredSchedule: 'Weekends',
-    });
-
-    expect(created).toEqual({ id: 'req-99', status: 'Pending' });
-    const [url, options] = global.fetch.mock.calls[0];
-    expect(url).toMatch(/\/api\/v1\/requests$/);
-    expect(options.method).toBe('POST');
-    expect(options.headers['X-Client-Type']).toBe('mobile');
+    await expect(submitTutoringRequest(validValues)).rejects.toBe(networkError);
   });
 });
