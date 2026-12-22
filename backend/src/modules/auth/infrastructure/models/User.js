@@ -1,23 +1,9 @@
 import mongoose from 'mongoose';
 import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
-
-const canonicalPhoneNumberPattern = /^\+251[79]\d{8}$/;
-
-function normalizePhoneNumber(value) {
-  if (typeof value !== 'string') return value;
-
-  const compactValue = value.trim().replace(/[\s()-]/g, '');
-
-  if (/^0[79]\d{8}$/.test(compactValue)) {
-    return `+251${compactValue.slice(1)}`;
-  }
-
-  if (/^251[79]\d{8}$/.test(compactValue)) {
-    return `+${compactValue}`;
-  }
-
-  return compactValue;
-}
+import {
+  canonicalPhoneNumberPattern,
+  normalizePhoneNumber,
+} from '../../domain/phoneNumber.js';
 
 const userSchema = new mongoose.Schema(
   {
@@ -33,6 +19,7 @@ const userSchema = new mongoose.Schema(
       ],
     },
     passwordHash: { type: String, required: true, select: false },
+    credentialVersion: { type: Number, required: true, min: 0, default: 0 },
     role: {
       type: String,
       required: true,
@@ -60,7 +47,7 @@ userSchema.index(
 userSchema.index({ role: 1, status: 1 }, { name: 'idx_users_role_status' });
 
 configureSerialization(userSchema, {
-  omitFields: ['passwordHash', 'phoneNumber'],
+  omitFields: ['passwordHash', 'phoneNumber', 'credentialVersion'],
 });
 
 const User =

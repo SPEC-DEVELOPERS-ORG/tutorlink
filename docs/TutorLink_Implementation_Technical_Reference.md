@@ -372,7 +372,7 @@ External infrastructure comprises:
 
 - Backend Hosting Service: Execution and hosting of the Node.js and Express.js application.
 
-Development providers are Cloudflare Pages, Render, MongoDB Atlas, and Cloudflare R2 (Section 9.14); production providers remain to be selected.
+Development providers are Cloudflare Pages, Render, MongoDB Atlas, and Supabase Storage (Section 9.14); production providers remain to be selected.
 
 Payments are arranged directly between parents and tutors; no payment gateway is used in the MVP.
 
@@ -616,7 +616,7 @@ Use cases receive trusted caller identity from the authenticated principal, vali
 
 ### 4.5 Persistence and External Services
 
-MongoDB Atlas and Mongoose are accessed only through Infrastructure. Store supporting documents in private object storage, not MongoDB; persist only required metadata and opaque storage references. The application uses a storage contract, while the infrastructure adapter implements the selected provider. Development uses Cloudflare R2; the production provider remains a deployment decision (Part IX).
+MongoDB Atlas and Mongoose are accessed only through Infrastructure. Store supporting documents in private object storage, not MongoDB; persist only required metadata and opaque storage references. The application uses a storage contract, while the infrastructure adapter implements the selected provider. Development uses private Supabase Storage; the production provider remains a deployment decision (Part IX).
 
 MVP notifications are in-app only. Implement notification persistence through the owning module; do not introduce SMS, email or push-provider integrations into the MVP. Other external integrations should receive an abstraction only when an approved requirement needs them.
 
@@ -712,6 +712,8 @@ The existing approved profile remains visible as the published version while a p
 
 Field classification: tutor category, educational qualifications, institution information, and supporting documents are material changes. They require administrator review and reset the credential status to Pending, so the Verified badge never covers unreviewed claims. Full name and profile picture are material changes that require review but do not reset the credential status. All other fields (description, availability, rates, subjects, grade levels, languages, and service areas) are minor changes and become visible immediately.
 
+The canonical full name is stored in `users.fullName`. `publishedProfile.fullName` holds the name displayed on the approved tutor profile. A proposed name change is stored in `ProfileRevision.proposedProfile.fullName`; approval updates `users.fullName` and the published snapshot together, while rejection leaves both unchanged. A name change does not reset `credentialStatus`.
+
 ### 5.5 Tutor Profile and Verification Module
 
 The Tutor Profile and Verification Module will manage the review and approval of tutor profiles and supporting educational or identity documents.
@@ -732,7 +734,7 @@ The module will support the following tutor categories:
 
 Tutors must submit at least one supporting educational or identity document appropriate to their category.
 
-The accepted document types for each category will be defined before launch. Only documents needed to verify the claimed category will be requested, and a national identity document is optional when another accepted document is sufficient.
+For the initial release, CurrentUniversityStudent accepts StudentEnrollmentProof or AcademicTranscript; UniversityGraduate accepts DegreeCertificate or AcademicTranscript; QualifiedTeacher accepts TeachingQualificationCertificate or DegreeCertificate. At least one matching educational document is required. National identity documents are not required or accepted; collect only the educational evidence needed for the claimed category.
 
 #### Verification Status
 
@@ -1168,7 +1170,7 @@ The MVP uses the collections below; ownership follows Part V.
 
 Administrators are provisioned through a restricted process, never public registration. They may share the users collection but only authorized provisioning can create or modify administrator accounts.
 
-Tutor publication: tutorProfiles stores approvalStatus, one overall credentialStatus, a publishedProfile snapshot, and an optional pendingRevision. Discovery returns only approved, active published snapshots. Each verificationDocuments record has its own review status; rejected revisions are not published.
+Tutor publication: tutorProfiles stores approvalStatus, one overall credentialStatus, a publishedProfile snapshot, and an optional currentRevisionId. ProfileRevision stores proposed changes and append-only submission snapshots. Discovery returns only approved, active published snapshots. Each verificationDocuments record has its own review status; rejected revisions are not published.
 
 Parent profiles contain only MVP request context (for example, learner grade, subjects, and neighborhood). Names and phone numbers remain in users; never put a learner’s full name or exact home address in a searchable profile.
 
@@ -1640,7 +1642,7 @@ Check account status on every protected request so suspension or deactivation ta
 
 Use HTTPS for all production traffic.
 
-Use MongoDB Atlas encryption for stored database data. Keep supporting documents in private object storage and serve them only through short-lived, narrowly scoped signed URLs or backend streaming after authorization. Initially allow PDF, JPEG, and PNG only. Validate extension, declared MIME type, file signature, size, and non-empty content; reject malformed or mismatched files. Generate storage keys server-side; filenames are metadata only. Finalize file types and size limits before release.
+Use MongoDB Atlas encryption for stored database data. Keep supporting documents in a private Supabase Storage bucket and stream them through the backend after owner or administrator authorization; never return storage URLs or keys. Allow PDF, JPEG, and PNG only. Enforce a 10 MiB (10,485,760-byte) per-file maximum from `DOCUMENT_MAX_UPLOAD_BYTES`. Validate extension, detected MIME type, file signature, and non-empty content. Generate storage keys server-side and do not retain original filenames. Enforce the category-to-document-type mapping in the shared storage contract.
 
 ### 8.7 Sensitive Information Handling
 
@@ -1886,7 +1888,7 @@ For every cookie-authenticated state change, validate a CSRF token and the reque
 
 Route tutor uploads through backend authorization and validation. Confirm ownership, permitted document category, size, and file content before writing to private storage; generate storage keys server-side.
 
-Authorize every download at the time of access. Signed URLs must be short-lived and limited to one object and operation; never place them in responses, notifications, analytics, or logs. Otherwise stream through the backend. Deleted or held files must not remain accessible through old routes or newly issued URLs.
+Authorize every download at the time of access and stream the file through the backend. Do not issue signed URLs or expose storage keys. Deleted or held files must not remain accessible through existing download routes.
 
 ### 8.25 Security Verification and Release Gate
 
@@ -1928,7 +1930,7 @@ Keep environment-specific settings and secrets in the hosting providers’ secre
 
 ### 9.6 File and Document Storage
 
-Store uploaded tutor documents and supported files in private cloud object storage; MongoDB stores metadata and object references only. Development uses Cloudflare R2. The production provider must support private buckets and short-lived, object-scoped presigned access or backend-authorized streaming. Never store uploads on the Render filesystem, which is ephemeral.
+Store uploaded tutor documents and supported files in private cloud object storage; MongoDB stores metadata and object references only. Development uses private Supabase Storage. Production storage remains unapproved; any selected provider must support private buckets and backend-authorized streaming. Never store uploads on the Render filesystem, which is ephemeral.
 
 ### 9.7 Logging and Monitoring
 
@@ -1972,7 +1974,7 @@ The following providers are selected for Development, Testing, and academic demo
 
 Use HTTPS for all client-to-API traffic. Configure the backend CORS allowlist for the deployed dashboard origin; mobile requests are not governed by browser CORS.
 
-MongoDB Atlas stores application records. Cloudflare R2 stores all uploaded files; the Render filesystem is ephemeral and must not be used for uploads. Keep R2 buckets private and issue short-lived, single-object presigned URLs only after backend authorization, or stream files through the backend.
+MongoDB Atlas stores application records. Supabase Storage stores uploaded files in the private `tutorlink-documents-dev` development bucket; the Render filesystem is ephemeral and must not be used for uploads. Stream files through the backend after authorization; do not expose signed URLs or storage keys. The production provider remains open.
 
 Cloudflare Cron Triggers invoke a Cloudflare Worker, which calls a protected backend maintenance endpoint every 15 minutes. The Worker contains no business logic. Protect the endpoint with a replaceable secret stored in Cloudflare and Render; reject user/admin tokens and log rejected calls. Give requests enough time for a Render cold start, retry failures with backoff, and process bounded batches. Missed runs defer work; atomic backend conditions prevent early transitions and duplicate notifications/audit entries. The same trigger may invoke all three independently idempotent maintenance tasks.
 
@@ -2274,7 +2276,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Business model | Free for parents and tutors in the MVP. No commissions, premium features, or payments are implemented, and TutorLink acts only as an intermediary (Section 1.3). |
 | Core MVP workflow | Tutor submits a profile and documents; an administrator approves the profile; a parent searches, filters, and sends a request; the tutor accepts or declines; contact details are shared only while the arrangement is active; completion is confirmed by both parties (or automatically after 7 days); the parent may then rate and review the tutor. |
 | Architecture | A modular monolith following Clean Architecture, with a React Native (Expo) mobile app, a separate React administrator dashboard, and a REST API (/api/v1) (Parts II to IV). |
-| Technology | MERN stack: MongoDB Atlas with Mongoose, Express, React, and Node.js. Development providers: Cloudflare Pages, Render, MongoDB Atlas, Cloudflare R2, and Cloudflare Cron Triggers (Sections 3.14 and 9.14). |
+| Technology | MERN stack: MongoDB Atlas with Mongoose, Express, React, and Node.js. Development providers: Cloudflare Pages, Render, MongoDB Atlas, Supabase Storage, and Cloudflare Cron Triggers (Sections 3.14 and 9.14). |
 | Key safeguards | Administrator approval before a profile is public; per-endpoint role-based authorization (Section 8.18); contact and address access tied to request status (Section 8.19); document retention rules (Section 8.17); sensitive-data audit logging (Section 8.20). |
 | MVP success criteria | Defined in Section 1.10. |
 
@@ -2370,7 +2372,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Authentication and User Management | Registration, login, account management, and access control | Registration, login, account management, and access control |
 | Parent/Guardian Management | Parent-related account information and operations | Parent-related account information and operations |
 | Tutor Management | Tutor account and profile operations | Tutor account and profile operations |
-| Tutor Profile and Verification | Profile management, document submission, and administrative review | Profile management, document submission, and administrative review |
+| Tutor Profile and Verification | Profile management, document submission, and administrative review | Profile management, document submission, revision history, and administrative review |
 | Tutor Search and Filtering | Searching, filtering, sorting, and retrieving tutor profiles | Searching, filtering, sorting, and retrieving tutor profiles |
 | Tutoring Requests and Arrangements | Request submission, acceptance, decline, cancellation, and completion confirmation | Request submission, acceptance, decline, cancellation, and completion confirmation |
 | Reviews and Ratings | Review submission, retrieval, and moderation support | Review submission, retrieval, and moderation support |
@@ -2430,7 +2432,8 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | --- | --- |
 | users | Shared account and authentication data, canonical unique phone number, role and account status, accepted terms version/time, and mustChangePassword. Never store plaintext passwords or reusable tokens. |
 | parentProfiles | Parent-specific information needed for tutoring requests; keyed by unique userId. |
-| tutorProfiles | Tutor profile data, subjects, grade levels, bounded weekly availability windows, positive ETB rates and pricing unit, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional pendingRevision; keyed by unique userId. |
+| tutorProfiles | Tutor profile data, subjects, grade levels, bounded weekly availability windows, positive ETB rates and pricing unit, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional currentRevisionId; keyed by unique userId. |
+| profileRevisions | Versioned initial submissions and material profile updates, their review lifecycle, document-change references, and append-only submitted snapshots. |
 | verificationDocuments | Private supporting-document metadata, owning tutorId, storage object key, document type, per-document status (Pending, Verified, Rejected, or ChangesRequested), and lifecycle timestamps. File bytes remain in private object storage. The accepted document types per tutor category remain a pre-launch decision. |
 | tutoringRequests | One document per request and its subsequent arrangement lifecycle. Stores parentId, tutorId, status, cancellation details, completionPendingAt and completionPendingBy, optional serviceAddress, and up to 50 actor-aware statusHistory entries. |
 | reviews | Rating and written feedback, with requestId and tutorId; one review per request. Moderation uses Visible/Hidden status and decision metadata. |
@@ -2449,6 +2452,8 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | tutorProfiles | approvalStatus, account status (query through users) | Support approved/active tutor discovery; evaluate whether a denormalized active flag is justified before adding it. |
 | tutorProfiles | subjects; gradeLevels; serviceAreas (separate indexes as justified) | Support tutor search filters. These are array fields; do not combine multiple array fields in one compound multikey index. |
 | tutorProfiles | credentialStatus | Support verification-state filtering where used by administration. |
+| profileRevisions | tutorId, revisionNumber (unique) | Enforce ordered per-tutor revision history without duplicate revision numbers. |
+| profileRevisions | status, revisionType | Support the administrator review queue. |
 | verificationDocuments | tutorId, status | Load a tutor’s documents and verification queue efficiently. |
 | tutoringRequests | parentId, createdAt | Parent request history, sorted newest first. |
 | tutoringRequests | tutorId, status, createdAt | Tutor request queues by status and recency. |
@@ -2482,9 +2487,10 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Tutors | POST | /api/v1/tutors/me/picture | Upload profile picture. |
 | Tutors | GET | /api/v1/tutors/:id | Retrieve approved tutor details. |
 | Tutor Search | GET | /api/v1/tutors | Search and filter tutors. |
-| Verification | POST | /api/v1/tutors/me/documents | Submit supporting documents. |
-| Verification | GET | /api/v1/tutors/me/documents | List own documents and their statuses. |
-| Verification | PUT | /api/v1/tutors/me/documents/:docId | Replace a document. |
+| Verification | POST | /api/v1/tutors/me/documents | Submit one file and a category-allowed documentType as multipart fields `file` and `documentType`. |
+| Verification | GET | /api/v1/tutors/me/documents | List own document metadata and statuses. |
+| Verification | GET | /api/v1/tutors/me/documents/:docId/content | Stream an owned document after authorization. |
+| Verification | PUT | /api/v1/tutors/me/documents/:docId | Replace a document using multipart fields `file` and `documentType`. |
 | Verification | DELETE | /api/v1/tutors/me/documents/:docId | Remove a document. |
 | Requests | POST | /api/v1/requests | Submit tutoring request. |
 | Requests | GET | /api/v1/requests | Retrieve relevant requests. |
@@ -2507,7 +2513,8 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Administration | GET | /api/v1/admin/users | View users. |
 | Administration | GET | /api/v1/admin/tutors/pending | View profiles awaiting review. |
 | Administration | PATCH | /api/v1/admin/tutors/:id/approval | Approve or reject a profile. |
-| Administration | GET | /api/v1/admin/tutors/:id/documents | View or download a tutor's submitted documents. |
+| Administration | GET | /api/v1/admin/tutors/:id/documents | List submitted document metadata. |
+| Administration | GET | /api/v1/admin/tutors/:id/documents/:docId/content | Stream a submitted document after authorization. |
 | Administration | PATCH | /api/v1/admin/tutors/:id/verification | Set credential verification status. |
 | Administration | PATCH | /api/v1/admin/tutors/:id/revision | Approve or reject a pending revision, or request corrections. |
 | Administration | GET | /api/v1/admin/reports | View submitted reports. |
@@ -2584,6 +2591,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | GET /tutors/me/review-status | Tutor | Own profile only. |
 | POST /tutors/me/picture | Tutor | Own profile. File type and size limits apply (Section 8.6). |
 | POST, GET /tutors/me/documents; PUT, DELETE /tutors/me/documents/:docId | Tutor | Own documents only; a document that belongs to another tutor returns 404. File type and size limits apply (Section 8.6). Responses carry metadata and status, never a storage reference. |
+| GET /tutors/me/documents/:docId/content | Tutor | Ownership required; only documents in an eligible storage state may be streamed. |
 | Tutor discovery and reference data | Tutor discovery and reference data | Tutor discovery and reference data |
 | GET /tutors | Any user | Login required. Returns only approved profiles of tutors whose accounts are active. |
 | GET /tutors/:id | Any user | Login required. Approved tutors with active accounts only. Shows service neighborhoods, never addresses or contact details. |
@@ -2606,7 +2614,8 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Administration (every endpoint below requires the administrator role; any other role gets 403) | Administration (every endpoint below requires the administrator role; any other role gets 403) | Administration (every endpoint below requires the administrator role; any other role gets 403) |
 | GET /admin/users | Administrator | Account details needed for administration. Never password hashes or tokens. |
 | GET /admin/tutors/pending; PATCH /admin/tutors/:id/approval; PATCH /admin/tutors/:id/verification; PATCH /admin/tutors/:id/revision | Administrator | The profile must be awaiting the decision requested. Every decision is audit-logged. |
-| GET /admin/tutors/:id/documents | Administrator | Only for a tutor whose documents are under review or still within the retention period (Section 8.17). Short-lived access. Every read is audit-logged (Section 8.20). |
+| GET /admin/tutors/:id/documents | Administrator | Lists metadata for a tutor whose documents are under review or still within the retention period (Section 8.17). |
+| GET /admin/tutors/:id/documents/:docId/content | Administrator | Requires review permission and retention eligibility; backend streams the file and audit-logs every read (Section 8.20). |
 | GET /admin/reports; PATCH /admin/reports/:id | Administrator | Level 2 and level 3 reports are handled as set out in Section 8.16. |
 | PATCH /admin/reviews/:id | Administrator | Moderates a reported review. |
 | PATCH /admin/users/:id/status | Administrator | A reason is required. The target cannot be the caller’s own account or another administrator account. |
@@ -2646,7 +2655,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Administrator Dashboard Hosting | Cloudflare | Cloudflare Pages |
 | Backend Hosting | Render | Render Web Service |
 | Database | MongoDB | MongoDB Atlas Free Cluster (M0) |
-| File Storage | Cloudflare | Cloudflare R2 |
+| File Storage | Supabase | Supabase Storage (private development bucket; production provider open) |
 | Scheduled Execution | Cloudflare | Cron Triggers (Cloudflare Workers) |
 
 ### Source table 23

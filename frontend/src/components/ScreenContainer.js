@@ -17,6 +17,8 @@ export function ScreenContainer({ children, scroll = true, style, topSafeArea = 
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={[styles.scrollContent, style]}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="interactive"
       >
         {children}
       </ScrollView>

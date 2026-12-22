@@ -1,0 +1,9 @@
+name = "tutorlink-scheduler"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+BACKEND_URL = "https://replace-with-your-backend-host"

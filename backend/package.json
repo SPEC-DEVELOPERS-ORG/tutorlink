@@ -1,24 +1,27 @@
 {
-  "name": "backend",
+  "name": "tutorlink-backend",
   "version": "1.0.0",
-  "description": "The **single, centralized backend** for TutorLink. Both the [dashboard](../dashboard) and [frontend](../frontend) connect to this same backend — do not create separate backends for them.",
-  "main": "server.js",
+  "description": "Centralized backend API for TutorLink, shared by the frontend and dashboard.",
+  "main": "src/server.js",
   "directories": {
     "test": "tests"
   },
   "scripts": {
-    "test": "node --test tests/database/models.test.js",
-    "start": "node server.js"
+    "test": "node --test",
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "argon2": "^0.45.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
-    "mongoose": "^9.13.6"
+    "jose": "^6.3.1",
+    "mongoose": "^9.13.6",
+    "multer": "^2.5.0"
   }
 }

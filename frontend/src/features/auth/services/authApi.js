@@ -1,5 +1,4 @@
 import { apiRequest } from '../../../services/apiClient';
-import { authStorage } from '../../../services/authStorage';
 
 export const authApi = {
   login(payload) {
@@ -8,24 +7,34 @@ export const authApi = {
       body: payload,
       skipAuth: true,
       skipUnauthorizedRedirect: true,
+      headers: { 'x-client-type': 'mobile' },
     });
   },
-  register(payload) {
+  register({ fullName, phoneNumber, password, role }) {
     return apiRequest('/auth/register', {
       method: 'POST',
-      body: payload,
+      body: { fullName, phoneNumber, password, role },
       skipAuth: true,
       skipUnauthorizedRedirect: true,
+      headers: { 'x-client-type': 'mobile' },
     });
   },
   logout(refreshToken) {
     return apiRequest('/auth/logout', {
-      method: 'POST', body: { refreshToken }, skipUnauthorizedRedirect: true,
+      method: 'POST',
+      body: { refreshToken },
+      skipAuth: true,
+      skipUnauthorizedRedirect: true,
+      headers: { 'x-client-type': 'mobile' },
     });
   },
   refresh(refreshToken) {
     return apiRequest('/auth/refresh', {
-      method: 'POST', body: { refreshToken }, skipAuth: true, skipUnauthorizedRedirect: true,
+      method: 'POST',
+      body: { refreshToken },
+      skipAuth: true,
+      skipUnauthorizedRedirect: true,
+      headers: { 'x-client-type': 'mobile' },
     });
   },
   getMe() {

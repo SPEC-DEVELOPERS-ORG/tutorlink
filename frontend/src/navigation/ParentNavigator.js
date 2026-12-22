@@ -1,4 +1,5 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { AppButton } from '../components/AppButton';
@@ -9,6 +10,16 @@ const Stack = createNativeStackNavigator();
 
 function ParentHome({ navigation }) {
   const { logout } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await logout();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -19,7 +30,12 @@ function ParentHome({ navigation }) {
         variant="ghost"
         onPress={() => navigation.navigate('ChangePassword')}
       />
-      <AppButton title="Sign Out" variant="danger" onPress={() => void logout()} />
+      <AppButton
+        title="Sign Out"
+        variant="danger"
+        loading={signingOut}
+        onPress={() => void handleSignOut()}
+      />
     </View>
   );
 }

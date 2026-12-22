@@ -121,7 +121,13 @@ export function AuthProvider({ children }) {
 
   const register = useCallback(async (payload) => {
     const currentSessionId = ++sessionId.current;
-    const { category, ...accountPayload } = payload;
+    const { category } = payload;
+    const accountPayload = {
+      fullName: payload.fullName,
+      phoneNumber: payload.phoneNumber,
+      password: payload.password,
+      role: payload.role,
+    };
     setPendingTutorCategory('');
     pendingTutorPhone.current = '';
     await authStorage.clearSession();

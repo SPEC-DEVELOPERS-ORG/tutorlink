@@ -143,8 +143,8 @@ Implement tutor profile operations and the business rules governing profile appr
 - Profile approval and credential verification remain separate processes.
 - Only approved profiles are eligible for tutor discovery.
 
-**Status:** Not started  
-**Evidence:** Task link, PR, commit, tests, or documentation.
+**Status:** Completed (B3 implementation)  
+**Evidence:** Tutor profile creation, revision review, document-service integration, and backend tests (224 passing) on `feature/b3-be-tutor-profile-management`. B4 discovery must filter on `approvalStatus: Approved` and use `publishedProfile`.
 
 ### Task 4 — Tutor Search, Filtering, Sorting, and Ranking
 
@@ -366,32 +366,34 @@ Implement API operations for parent and tutor account information and profile ma
 **Status:** Not started  
 **Evidence:** Task link, PR, commit, tests, or documentation.
 
-### Task 3 — Cloudflare R2 Document Upload Integration
+### Task 3 — Private Document Upload Integration
 
 **Priority:** P0  
 **Phase / milestone:** Phase 6 — Backend / Core Services  
-**Depends on:** Backend foundation and agreed document-storage design  
+**Depends on:** Backend foundation and the A3/A4 decisions in `docs/shared-backend-contracts/04-Infrastructure-and-File-Storage-Contract.md`
+
 **Collaborates with:** Bilisomsa
 
 **Objective**
 
-Implement private supporting-document upload integration with Cloudflare R2.
+Implement private supporting-document upload integration using Supabase Storage for development. Keep provider-specific behavior behind a storage abstraction; production provider approval remains open.
 
 **Scope**
 
-- Configure backend access to the R2 bucket.
+- Configure backend access to a private Supabase Storage development bucket.
 - Implement authorized document-upload operations.
-- Validate file types and file-size limits.
+- Validate supported file types and the agreed per-file size limit.
 - Store document metadata and references in the database.
-- Ensure uploaded files are stored in R2 rather than the backend's ephemeral filesystem.
+- Ensure uploaded files are stored in private object storage rather than the backend's ephemeral filesystem.
 
 **Acceptance / verification criteria**
 
 - Authorized tutors can submit supported documents.
-- Invalid file types and sizes are rejected.
-- Files are stored privately in R2.
+- Invalid file types and files exceeding the agreed size limit are rejected.
+- Files are stored privately in Supabase Storage for development.
 - Document metadata is stored correctly.
-- R2 credentials are not exposed to either frontend.
+- Supabase service-role credentials are not exposed to either frontend.
+- Upload validation enforces the 10 MiB per-file limit and the agreed category-to-document-type mapping in the shared storage contract.
 
 **Status:** Not started  
 **Evidence:** Task link, PR, commit, tests, or documentation.
@@ -400,7 +402,8 @@ Implement private supporting-document upload integration with Cloudflare R2.
 
 **Priority:** P0  
 **Phase / milestone:** Phases 6, 8, and 9 — Backend, Integrations, and Security  
-**Depends on:** R2 upload integration and agreed document lifecycle rules  
+**Depends on:** Supabase Storage development upload integration and agreed document lifecycle rules
+
 **Collaborates with:** Bilisomsa
 
 **Objective**
@@ -410,7 +413,7 @@ Implement controlled access and lifecycle management for supporting documents.
 **Scope**
 
 - Implement backend authorization before document access.
-- Implement short-lived presigned URLs or the agreed secure document-delivery method.
+- Stream authorized document content through the backend; never expose signed URLs or storage keys.
 - Implement document deletion according to retention rules.
 - Enforce administrative document-review permissions.
 - Coordinate audit requirements for sensitive document access.
@@ -418,9 +421,9 @@ Implement controlled access and lifecycle management for supporting documents.
 **Acceptance / verification criteria**
 
 - Only authorized users can access documents.
-- Expired or unauthorized document access is rejected.
+- Unauthorized or deleted-document content access is rejected.
 - Document deletion follows the agreed retention rules.
-- The frontend cannot access the R2 bucket directly.
+- The frontend cannot access the Supabase Storage bucket directly.
 - Sensitive document access follows audit requirements.
 
 **Status:** Not started  
@@ -834,7 +837,7 @@ Connect the mobile application and administrator dashboard to the shared backend
 - Mobile application communicates with the backend.
 - Administrator dashboard communicates with the backend.
 - Both frontends use the agreed API contracts.
-- Neither frontend connects directly to MongoDB Atlas or Cloudflare R2.
+- Neither frontend connects directly to MongoDB Atlas or private object storage.
 - Main workflows work across the integrated system.
 
 ### Shared Task 5 — Quality and Release Review
@@ -883,7 +886,7 @@ Prepare the project documentation and verify deployment and release requirements
 | Mobile frontend — parent workflows | Robe | Hawetu and Ayana | R1–R4, AY2 |
 | Administrator dashboard | Hawetu and Robe jointly | Bilisomsa and Anwar for API integration | H5, R5–R7 |
 | Backend / services | Bilisomsa and Anwar | Each other | B1–B8, A1–A8 |
-| Database / storage | Bilisomsa for database; Anwar for R2 storage | Each other | B1, A3, A4 |
+| Database / storage | Bilisomsa for database; Anwar for Supabase Storage development integration | Each other | B1, A3, A4 |
 | Integrations | Bilisomsa and Anwar for backend; Hawetu and Robe for frontend | All members | Shared Tasks 3 and 4 |
 | Testing / QA | All members | Component owners | H6, R7, R8, AY4, Shared Task 5 |
 | Deployment / release | Anwar for backend; Hawetu and Robe for frontend | Bilisomsa and Ayana | A8, H6, R7 |

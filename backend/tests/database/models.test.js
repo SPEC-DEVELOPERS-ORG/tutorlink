@@ -16,11 +16,13 @@ import TutoringRequest, {
 import TutorProfile, {
   MAX_AVAILABILITY_WINDOWS,
 } from '../../src/modules/tutors/infrastructure/models/TutorProfile.js';
+import ProfileRevision from '../../src/modules/tutors/infrastructure/models/ProfileRevision.js';
 
 const models = [
   User,
   ParentProfile,
   TutorProfile,
+  ProfileRevision,
   VerificationDocument,
   TutoringRequest,
   Review,
@@ -88,6 +90,25 @@ test('documented unique and partial indexes are declared', () => {
     ),
     true,
   );
+});
+
+test('profile revisions preserve immutable submission snapshots and unique tutor revision numbers', async () => {
+  const revision = new ProfileRevision({
+    tutorId: new mongoose.Types.ObjectId(),
+    revisionNumber: 1,
+    revisionType: 'InitialSubmission',
+    proposedProfile: { fullName: 'Tutor Name' },
+    status: 'Submitted',
+    revisionEvents: [{
+      eventType: 'SUBMITTED',
+      actorUserId: new mongoose.Types.ObjectId(),
+      snapshot: { profile: { fullName: 'Tutor Name' }, documentChanges: [] },
+    }],
+  });
+  await assert.doesNotReject(revision.validate());
+  assert.equal(hasIndex(ProfileRevision, { tutorId: 1, revisionNumber: 1 }, (options) => options.unique === true), true);
+  assert.ok(revision.revisionEvents[0]._id);
+  assert.equal(hasIndex(AuditLog, { revisionId: 1, createdAt: 1 }), true);
 });
 
 test('tutor availability is weekly, non-overlapping, and bounded', async () => {
