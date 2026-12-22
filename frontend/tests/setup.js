@@ -3,3 +3,7 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn(async () => undefined),
   deleteItemAsync: jest.fn(async () => undefined),
 }));
+
+jest.mock('@expo/vector-icons', () => ({
+  Ionicons: () => null,
+}));
