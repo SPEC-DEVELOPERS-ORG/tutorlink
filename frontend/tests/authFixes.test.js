@@ -41,17 +41,17 @@ describe('H2 authentication fixes', () => {
       conductAccepted: expect.any(String),
       ageConfirmed: expect.any(String),
     });
+  });
 
-    test('AppSelect announces the selected label', () => {
-      render(
-        <AppSelect
-          label="Jimma Neighborhood"
-          value="Jiren"
-          options={['Jiren', 'Ginjo Guduru']}
-          onChange={jest.fn()}
-        />,
-      );
-      expect(screen.getByRole('button', { name: 'Jimma Neighborhood' })).toBeTruthy();
-    });
+  test('AppSelect announces the selected label', () => {
+    render(
+      <AppSelect
+        label="Jimma Neighborhood"
+        value="Jiren"
+        options={['Jiren', 'Ginjo Guduru']}
+        onChange={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Jimma Neighborhood' })).toBeTruthy();
   });
 });
