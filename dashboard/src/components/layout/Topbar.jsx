@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { ChevronDown, Menu, ShieldCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -38,9 +39,9 @@ export default function Topbar({ onMenu }) {
         </div>
         <div className="topbar-user">
           <strong>{administrator?.fullName || 'Administrator'}</strong>
-          <button type="button" onClick={() => navigate('/profile')}>
+          <Link to="/profile" className="topbar-profile-link">
             Profile & settings
-          </button>
+          </Link>
         </div>
         <button
           type="button"

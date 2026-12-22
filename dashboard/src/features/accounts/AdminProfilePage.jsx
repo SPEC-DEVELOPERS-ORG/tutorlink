@@ -1,13 +1,11 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import Button from '../../components/ui/Button';
+import { Link } from 'react-router-dom';
 import PageHeader from '../../components/ui/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { ADMIN_ROUTES } from '../../config/constants';
 
 export default function AdminProfilePage() {
   const { administrator } = useAuth();
-  const navigate = useNavigate();
 
   return (
     <div className="account-page">
@@ -15,9 +13,9 @@ export default function AdminProfilePage() {
         title="Profile & account"
         subtitle="Your signed-in administrator account"
         actions={
-          <Button variant="secondary" onClick={() => navigate(ADMIN_ROUTES.CHANGE_PASSWORD)}>
+          <Link className="btn btn-secondary" to={ADMIN_ROUTES.CHANGE_PASSWORD}>
             Change password
-          </Button>
+          </Link>
         }
       />
       <section className="account-card" aria-label="Administrator profile">
