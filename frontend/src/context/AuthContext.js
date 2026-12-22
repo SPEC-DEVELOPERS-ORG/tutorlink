@@ -10,6 +10,7 @@ export function AuthProvider({ children }) {
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
   const [restoreError, setRestoreError] = useState(null);
+  const [logoutFeedback, setLogoutFeedback] = useState('');
 
   const sessionId = useRef(Date.now());
   const logoutPromise = useRef(null);
@@ -29,22 +30,51 @@ export function AuthProvider({ children }) {
   }, []);
 
   const isAuthError = (err) => {
-    return err && (err.status === 401 || err.status === 403 || err.code === 'PASSWORD_CHANGE_REQUIRED');
+    return Boolean(
+      err &&
+      (err.status === 401 ||
+        (err.status === 403 && err.code !== 'PASSWORD_CHANGE_REQUIRED')),
+    );
   };
 
-  const refreshUser = useCallback(async () => {
-    setIsRestoring(true);
+  const refreshUser = useCallback(async (background = false) => {
+    if (!background) setIsRestoring(true);
     setRestoreError(null);
+    const capturedGeneration = authStorage.getSessionGeneration();
+    const capturedSessionId = sessionId.current;
     try {
       const token = await authStorage.getAccessToken();
       const refreshToken = await authStorage.getRefreshToken();
       if (!token) {
-        setUser(null);
-        setMustChangePassword(false);
-        return;
+        if (refreshToken) {
+          const session = await authApi.refresh(refreshToken);
+          if (
+            session?.accessToken &&
+            authStorage.isSessionGeneration(capturedGeneration)
+          ) {
+            await authStorage.setAccessToken(session.accessToken);
+            if (session.refreshToken) {
+              await authStorage.setRefreshToken(session.refreshToken);
+            }
+          } else if (!authStorage.isSessionGeneration(capturedGeneration)) {
+            return;
+          }
+        } else {
+          if (authStorage.isSessionGeneration(capturedGeneration)) {
+            setUser(null);
+            setMustChangePassword(false);
+            await authStorage.setStoredUser(null);
+            await authStorage.setMustChangePassword(false);
+          }
+          return;
+        }
       }
       try {
         const res = await authApi.getMe();
+        if (
+          sessionId.current !== capturedSessionId ||
+          !authStorage.isSessionGeneration(capturedGeneration)
+        ) return;
         const currentUser = normalizeUser(res);
         const forced = Boolean(
           res?.mustChangePassword ??
@@ -58,6 +88,10 @@ export function AuthProvider({ children }) {
         return;
       } catch (err) {
         if (err?.code === 'PASSWORD_CHANGE_REQUIRED') {
+          if (
+            sessionId.current !== capturedSessionId ||
+            !authStorage.isSessionGeneration(capturedGeneration)
+          ) return;
           const storedUser = await authStorage.getStoredUser();
           const storedFlag = await authStorage.getMustChangePassword();
           setUser(storedUser);
@@ -70,12 +104,18 @@ export function AuthProvider({ children }) {
           try {
             const session = await authApi.refresh(refreshToken);
             if (session?.accessToken) {
-              await authStorage.setAccessToken(session.accessToken);
-              if (session.refreshToken) {
-                await authStorage.setRefreshToken(session.refreshToken);
+              if (authStorage.isSessionGeneration(capturedGeneration)) {
+                await authStorage.setAccessToken(session.accessToken);
+                if (session.refreshToken) {
+                  await authStorage.setRefreshToken(session.refreshToken);
+                }
               }
               try {
                 const res = await authApi.getMe();
+                if (
+                  sessionId.current !== capturedSessionId ||
+                  !authStorage.isSessionGeneration(capturedGeneration)
+                ) return;
                 const currentUser = normalizeUser(res);
                 const forced = Boolean(
                   res?.mustChangePassword ??
@@ -89,6 +129,10 @@ export function AuthProvider({ children }) {
                 return;
               } catch (meError) {
                 if (meError?.code === 'PASSWORD_CHANGE_REQUIRED') {
+                  if (
+                    sessionId.current !== capturedSessionId ||
+                    !authStorage.isSessionGeneration(capturedGeneration)
+                  ) return;
                   const storedUser = await authStorage.getStoredUser();
                   setUser(storedUser);
                   setMustChangePassword(true);
@@ -112,14 +156,25 @@ export function AuthProvider({ children }) {
       }
     } catch (err) {
       if (isAuthError(err)) {
-        await authStorage.clearSession();
-        setUser(null);
-        setMustChangePassword(false);
+        if (
+          sessionId.current === capturedSessionId &&
+          authStorage.isSessionGeneration(capturedGeneration)
+        ) {
+          await authStorage.clearSession();
+          setUser(null);
+          setMustChangePassword(false);
+        }
       } else {
-        setRestoreError(err);
+        if (
+          sessionId.current === capturedSessionId &&
+          authStorage.isSessionGeneration(capturedGeneration)
+        ) setRestoreError(err);
       }
     } finally {
-      setIsRestoring(false);
+      if (
+        sessionId.current === capturedSessionId &&
+        authStorage.isSessionGeneration(capturedGeneration)
+      ) setIsRestoring(false);
     }
   }, []);
 
@@ -133,6 +188,7 @@ export function AuthProvider({ children }) {
     if (logoutPromise.current) {
       await logoutPromise.current;
     }
+    sessionId.current = Date.now();
     await authStorage.clearSession();
     const session = await authApi.login(payload);
     if (session.accessToken) {
@@ -148,6 +204,7 @@ export function AuthProvider({ children }) {
     setUser(loggedInUser);
     setMustChangePassword(forced);
     setRestoreError(null);
+    setLogoutFeedback('');
     sessionId.current = Date.now();
     return loggedInUser;
   }, []);
@@ -164,30 +221,45 @@ export function AuthProvider({ children }) {
 
   const changePassword = useCallback(async (payload) => {
     const currentSessionId = sessionId.current;
+    const currentGeneration = authStorage.getSessionGeneration();
     await authApi.changePassword(payload);
-    if (sessionId.current !== currentSessionId) {
+    if (
+      sessionId.current !== currentSessionId ||
+      !authStorage.isSessionGeneration(currentGeneration)
+    ) {
       return;
     }
     setMustChangePassword(false);
     await authStorage.setMustChangePassword(false);
     try {
       const res = await authApi.getMe();
+      if (
+        sessionId.current !== currentSessionId ||
+        !authStorage.isSessionGeneration(currentGeneration)
+      ) return;
       const currentUser = normalizeUser(res);
       setUser(currentUser);
       await authStorage.setStoredUser(currentUser);
     } catch (err) {
+      if (
+        sessionId.current !== currentSessionId ||
+        !authStorage.isSessionGeneration(currentGeneration)
+      ) return;
+      if (isAuthError(err) || err?.status === 401) {
+        await refreshUser(true);
+        return;
+      }
       if (!isAuthError(err) && err?.code !== 'PASSWORD_CHANGE_REQUIRED') {
         setRestoreError(err);
       }
     }
-  }, []);
+  }, [refreshUser]);
 
   const logout = useCallback(async () => {
     if (logoutPromise.current) return logoutPromise.current;
 
     const operation = (async () => {
       const capturedSessionId = sessionId.current;
-      const capturedAccessToken = await authStorage.getAccessToken();
       const capturedRefreshToken = await authStorage.getRefreshToken();
       let serverLogoutSucceeded = false;
       try {
@@ -197,16 +269,22 @@ export function AuthProvider({ children }) {
         serverLogoutSucceeded = false;
       }
 
-      const currentAccessToken = await authStorage.getAccessToken();
-      const sessionStillCurrent =
-        sessionId.current === capturedSessionId &&
-        (!capturedAccessToken || capturedAccessToken === currentAccessToken);
+      const sessionStillCurrent = sessionId.current === capturedSessionId;
       let localDeleted = false;
       if (sessionStillCurrent) {
         localDeleted = await authStorage.clearSession();
         setUser(null);
         setMustChangePassword(false);
         setRestoreError(null);
+        if (!serverLogoutSucceeded || !localDeleted) {
+          setLogoutFeedback(
+            !serverLogoutSucceeded
+              ? 'Signed out locally, but server session revocation failed. Check your connection before continuing.'
+              : 'Server sign-out succeeded, but local credential cleanup failed.',
+          );
+        } else {
+          setLogoutFeedback('');
+        }
         sessionId.current = Date.now();
       }
 
@@ -229,11 +307,13 @@ export function AuthProvider({ children }) {
         isAuthenticated: Boolean(user),
         isRestoring,
         restoreError,
+        logoutFeedback,
         login,
         register,
         changePassword,
         logout,
         refreshUser,
+        clearLogoutFeedback: () => setLogoutFeedback(''),
         updateLocalUser: setUser,
       }}
     >
