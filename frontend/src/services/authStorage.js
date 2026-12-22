@@ -13,6 +13,7 @@ let accessTokenInitialized = false;
 let refreshTokenInitialized = false;
 let userInitialized = false;
 let mustChangeInitialized = false;
+let sessionGeneration = 0;
 
 function writeSessionStorage(key, value) {
   if (
@@ -46,6 +47,18 @@ function removeSessionStorage(key) {
 }
 
 export const authStorage = {
+  getSessionGeneration() {
+    return sessionGeneration;
+  },
+
+  beginSession() {
+    sessionGeneration += 1;
+  },
+
+  isSessionGeneration(current) {
+    return sessionGeneration === current;
+  },
+
   async getAccessToken() {
     if (accessTokenInitialized) return memoryAccessToken;
     if (Platform.OS === 'web') {
@@ -55,11 +68,7 @@ export const authStorage = {
         memoryAccessToken = null;
       }
     } else {
-      try {
-        memoryAccessToken = await SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
-      } catch {
-        memoryAccessToken = null;
-      }
+      memoryAccessToken = null;
     }
     accessTokenInitialized = true;
     return memoryAccessToken;
@@ -96,13 +105,7 @@ export const authStorage = {
       }
       return true;
     }
-    try {
-      if (token) await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, token);
-      else await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY);
-      return true;
-    } catch {
-      return false;
-    }
+    return true;
   },
 
   async setRefreshToken(token) {
@@ -203,6 +206,7 @@ export const authStorage = {
   },
 
   async clearSession() {
+    sessionGeneration += 1;
     memoryAccessToken = null;
     memoryRefreshToken = null;
     memoryUser = null;
