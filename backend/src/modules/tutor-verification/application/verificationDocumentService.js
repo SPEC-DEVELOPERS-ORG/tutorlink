@@ -2,6 +2,14 @@ import VerificationDocumentError from '../domain/VerificationDocumentError.js';
 import { randomUUID } from 'node:crypto';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
 
+function notFound() {
+  return new VerificationDocumentError({
+    code: 'DOCUMENT_NOT_FOUND',
+    message: 'Document not found.',
+    statusCode: 404,
+  });
+}
+
 function toDocumentDto(document) {
   return {
     id: String(document._id ?? document.id),
@@ -25,6 +33,9 @@ export default function createVerificationDocumentService({
   TutorProfile,
   VerificationDocument,
   StorageCleanupJob,
+  DocumentRetentionHold,
+  Report,
+  AuditLog,
   storage,
   maxUploadBytes,
   withDatabaseTransaction,
@@ -57,6 +68,108 @@ export default function createVerificationDocumentService({
       .lean()
       .exec();
     return documents.map(toDocumentDto);
+  }
+
+  async function readContent(document, actorUserId, { administrator = false } = {}) {
+    if (!document || document.storageState !== 'Available' || !document.storageKey) {
+      throw notFound();
+    }
+    const content = await storage.download({ objectKey: document.storageKey });
+    if (administrator && AuditLog) {
+      await AuditLog.create({
+        actorUserId,
+        action: `DOCUMENT_CONTENT_READ:${document.documentType}`,
+        targetType: 'VerificationDocument',
+        targetId: document._id,
+        outcome: 'Allowed',
+        correlationId: randomUUID(),
+      });
+    }
+    return content;
+  }
+
+  async function getOwnDocumentContent(userId, documentId) {
+    const tutor = await getTutor(userId);
+    const document = await VerificationDocument.findOne({
+      _id: documentId,
+      tutorId: tutor._id,
+      storageState: 'Available',
+    }).select('+storageKey').lean().exec();
+    if (!document) throw notFound();
+    return readContent(document, userId);
+  }
+
+  async function getTutorDocumentContent(tutorId, documentId, actorUserId) {
+    const document = await VerificationDocument.findOne({
+      _id: documentId,
+      tutorId,
+      storageState: 'Available',
+    }).select('+storageKey').lean().exec();
+    if (!document) throw notFound();
+    return readContent(document, actorUserId, { administrator: true });
+  }
+
+  async function placeLawfulRetentionHold({ tutorId, authorityReference, reason, actorUserId }) {
+    if (!DocumentRetentionHold || !authorityReference?.trim() || !reason?.trim()) {
+      throw new TypeError('A lawful hold model, authority reference, and reason are required.');
+    }
+    const hold = await DocumentRetentionHold.create({
+      tutorId,
+      kind: 'LawfulAuthority',
+      authorityReference: authorityReference.trim(),
+      reason: reason.trim(),
+      placedBy: actorUserId,
+    });
+    if (AuditLog) await AuditLog.create({
+      actorUserId,
+      action: 'DOCUMENT_RETENTION_HOLD_PLACED:LawfulAuthority',
+      targetType: 'TutorProfile',
+      targetId: tutorId,
+      outcome: 'Allowed',
+      correlationId: randomUUID(),
+    });
+    return hold;
+  }
+
+  async function releaseLawfulRetentionHold({ holdId, actorUserId }) {
+    if (!DocumentRetentionHold) throw new TypeError('A lawful hold model is required.');
+    const hold = await DocumentRetentionHold.findOneAndUpdate(
+      { _id: holdId, kind: 'LawfulAuthority', releasedAt: { $exists: false } },
+      { $set: { releasedBy: actorUserId, releasedAt: new Date() } },
+      { new: true },
+    ).exec();
+    if (!hold) throw notFound();
+    if (AuditLog) await AuditLog.create({
+      actorUserId,
+      action: 'DOCUMENT_RETENTION_HOLD_RELEASED:LawfulAuthority',
+      targetType: 'TutorProfile',
+      targetId: hold.tutorId,
+      outcome: 'Allowed',
+      correlationId: randomUUID(),
+    });
+    return hold;
+  }
+
+  async function scheduleDocumentRetention({ documentId, dueAt, session }) {
+    if (!(dueAt instanceof Date) || Number.isNaN(dueAt.getTime())) {
+      throw new TypeError('A valid retention due date is required.');
+    }
+    return VerificationDocument.updateOne(
+      { _id: documentId, storageState: { $ne: 'Deleted' } },
+      { $set: { retentionDueAt: dueAt } },
+      session ? { session } : undefined,
+    );
+  }
+
+  async function scheduleTutorDocumentRetention({ tutorId, dueAt, session }) {
+    if (!(dueAt instanceof Date) || Number.isNaN(dueAt.getTime())) {
+      throw new TypeError('A valid retention due date is required.');
+    }
+    return VerificationDocument.updateMany(
+      { tutorId, storageState: { $ne: 'Deleted' } },
+      { $set: { retentionDueAt: dueAt } },
+      session ? { session } : undefined,
+    );
   }
 
   async function markDeleted(documentId) {
@@ -105,6 +218,63 @@ export default function createVerificationDocumentService({
   }
 
   async function runCleanupBatch({ now = new Date(), limit = 25 } = {}) {
+    const retentionCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60_000);
+    const retentionCandidates = await VerificationDocument.find({
+      storageState: 'Available',
+      $or: [
+        { status: 'Pending', uploadedAt: { $lte: retentionCutoff } },
+        { status: { $in: ['Verified', 'Rejected'] }, decidedAt: { $lte: retentionCutoff } },
+        { retentionDueAt: { $lte: now } },
+      ],
+    }).select('+storageKey').limit(limit).lean().exec();
+
+    let retentionQueued = 0;
+    for (const document of retentionCandidates) {
+      const tutor = await TutorProfile.findById(document.tutorId).select('userId').lean().exec();
+      const reportHold = tutor && Report
+        ? await Report.exists({
+          targetType: 'user',
+          targetId: tutor.userId,
+          handlingLevel: { $gte: 2 },
+          status: { $nin: ['Resolved', 'Dismissed'] },
+          isRetentionHoldActive: true,
+        })
+        : false;
+      const authorityHold = DocumentRetentionHold
+        ? await DocumentRetentionHold.exists({ tutorId: document.tutorId, releasedAt: { $exists: false } })
+        : false;
+      if (reportHold || authorityHold) continue;
+
+      const enqueue = async (session) => {
+        const changed = await VerificationDocument.updateOne(
+          { _id: document._id, storageState: 'Available' },
+          { $set: { storageState: 'CleanupPending' } },
+          session ? { session } : undefined,
+        );
+        if (changed.modifiedCount) {
+          await StorageCleanupJob.updateOne(
+            { objectKey: document.storageKey },
+            {
+              $setOnInsert: {
+                objectKey: document.storageKey,
+                reason: 'Retention',
+                status: 'Pending',
+                attemptCount: 0,
+                nextAttemptAt: now,
+              },
+            },
+            { upsert: true, ...(session ? { session } : {}) },
+          );
+          retentionQueued += 1;
+        }
+      };
+      if (typeof withDatabaseTransaction === 'function') {
+        await withDatabaseTransaction(enqueue);
+      } else {
+        await enqueue(null);
+      }
+    }
+
     const staleBefore = new Date(now.getTime() - 15 * 60_000);
     const stale = await VerificationDocument.find({
       storageState: 'Uploading',
@@ -148,6 +318,41 @@ export default function createVerificationDocumentService({
       ).exec();
       if (!job) break;
       try {
+        const document = await VerificationDocument.findOne({ storageKey: job.objectKey })
+          .select('tutorId').lean().exec();
+        const tutor = document
+          ? await TutorProfile.findById(document.tutorId).select('userId').lean().exec()
+          : null;
+        const reportHold = tutor && Report
+          ? await Report.exists({
+            targetType: 'user',
+            targetId: tutor.userId,
+            handlingLevel: { $gte: 2 },
+            status: { $nin: ['Resolved', 'Dismissed'] },
+            isRetentionHoldActive: true,
+          })
+          : false;
+        const authorityHold = document && DocumentRetentionHold
+          ? await DocumentRetentionHold.exists({
+            tutorId: document.tutorId,
+            releasedAt: { $exists: false },
+          })
+          : false;
+        if (reportHold || authorityHold) {
+          await StorageCleanupJob.updateOne(
+            { _id: job._id, status: 'Processing', claimToken },
+            {
+              $set: {
+                status: 'Pending',
+                nextAttemptAt: new Date(now.getTime() + 24 * 60 * 60_000),
+                claimToken: null,
+                claimExpiresAt: null,
+              },
+            },
+          );
+          processed += 1;
+          continue;
+        }
         await storage.delete({ objectKey: job.objectKey });
         await VerificationDocument.updateOne(
           { storageKey: job.objectKey },
@@ -168,7 +373,7 @@ export default function createVerificationDocumentService({
       processed += 1;
     }
     const needsReview = await StorageCleanupJob.countDocuments({ status: 'NeedsReview' });
-    return { reconciled: stale.length, processed, needsReview };
+    return { reconciled: stale.length, retentionQueued, processed, needsReview };
   }
 
   async function uploadOwnDocument(userId, { file, documentType }) {
@@ -188,6 +393,7 @@ export default function createVerificationDocumentService({
       sizeBytes: fileMetadata.sizeBytes,
       status: 'Pending',
       storageState: 'Uploading',
+      retentionDueAt: new Date(Date.now() + 30 * 24 * 60 * 60_000),
     });
     document.storageKey = `tutors/${tutor._id}/${document._id}`;
     await document.save();
@@ -214,5 +420,16 @@ export default function createVerificationDocumentService({
     }
   }
 
-  return { isConfigured, listOwnDocuments, uploadOwnDocument, runCleanupBatch };
+  return {
+    isConfigured,
+    listOwnDocuments,
+    uploadOwnDocument,
+    getOwnDocumentContent,
+    getTutorDocumentContent,
+    placeLawfulRetentionHold,
+    releaseLawfulRetentionHold,
+    scheduleDocumentRetention,
+    scheduleTutorDocumentRetention,
+    runCleanupBatch,
+  };
 }
