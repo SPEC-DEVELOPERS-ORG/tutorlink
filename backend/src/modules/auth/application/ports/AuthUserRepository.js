@@ -11,6 +11,18 @@ export default class AuthUserRepository {
     throw new Error('AuthUserRepository.findById must be implemented.');
   }
 
+  async listForAdministration() {
+    throw new Error('AuthUserRepository.listForAdministration must be implemented.');
+  }
+
+  async findForAdministration() {
+    throw new Error('AuthUserRepository.findForAdministration must be implemented.');
+  }
+
+  async changeAccountStatus() {
+    throw new Error('AuthUserRepository.changeAccountStatus must be implemented.');
+  }
+
   async findPasswordCredentials() {
     throw new Error('AuthUserRepository.findPasswordCredentials must be implemented.');
   }

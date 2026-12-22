@@ -69,10 +69,11 @@ export default class MongoAuthenticationSessionRepository extends Authentication
     return result.modifiedCount;
   }
 
-  async revokeAllForUser(userId, revokedAt = new Date()) {
+  async revokeAllForUser(userId, revokedAt = new Date(), { session } = {}) {
     const result = await this.AuthenticationSession.updateMany(
       { userId, revokedAt: null },
       { $set: { revokedAt } },
+      session ? { session } : undefined,
     );
     return result.modifiedCount;
   }
