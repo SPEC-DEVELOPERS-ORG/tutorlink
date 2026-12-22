@@ -36,30 +36,79 @@ async function readJson(response) {
   } catch {
     return null;
   }
+
+  async function refreshViaAdminApi() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${ENV.API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'x-client-type': 'dashboard',
+        },
+        signal: controller.signal,
+      });
+      const body = await readJson(response);
+      if (!response.ok) throw new Error(body?.message || 'Unable to refresh the session.');
+      const data = body?.data ?? {};
+      if (data.accessToken) dashboardSession.setAccessToken(data.accessToken);
+      if (data.csrfToken) dashboardSession.setCsrfToken(data.csrfToken);
+      return data;
+    }
+  }
 }
 
 export async function apiRequest(path, options = {}) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
-  const accessToken = dashboardSession.getAccessToken();
-  const csrfToken = dashboardSession.getCsrfToken();
+  const attemptRequest = async (accessToken, csrfToken) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+    try {
+      return await fetch(`${ENV.API_BASE_URL}${path}`, {
+        ...options,
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'x-client-type': 'dashboard',
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+          ...options.headers,
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
 
   try {
-    const response = await fetch(`${ENV.API_BASE_URL}${path}`, {
-      ...options,
-      credentials: 'include',
-      headers: {
-        Accept: 'application/json',
-        'x-client-type': 'dashboard',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
-        ...options.headers,
-      },
-      signal: controller.signal,
-    });
+    let response = await attemptRequest(
+      dashboardSession.getAccessToken(),
+      dashboardSession.getCsrfToken(),
+    );
 
-    const body = await readJson(response);
+    let body = await readJson(response);
+    if (
+      response.status === 401 &&
+      path !== '/auth/login' &&
+      path !== '/users/me/password' &&
+      options.skipSessionRefresh !== true
+    ) {
+      try {
+        const refreshed = await refreshViaAdminApi();
+        if (refreshed?.accessToken) {
+          response = await attemptRequest(
+            refreshed.accessToken,
+            refreshed.csrfToken,
+          );
+          body = await readJson(response);
+        }
+      } catch {
+        // Preserve the original 401 response if refresh cannot be completed.
+      }
+    }
     if (!response.ok) {
       const error = new Error(body?.message || 'Unable to complete the request.');
       error.status = response.status;
