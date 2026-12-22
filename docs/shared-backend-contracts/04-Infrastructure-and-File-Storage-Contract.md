@@ -81,7 +81,7 @@ Backend infrastructure configuration owns storage credentials, environment confi
 
 ### 5.1 Object Storage
 
-Supabase Storage is proposed for uploaded document contents. MongoDB does not store complete binary file contents for ordinary verification-document storage. MongoDB stores document metadata and an opaque private reference to the corresponding storage object.
+Supabase Storage is selected for initial development of uploaded document contents. MongoDB does not store complete binary file contents for ordinary verification-document storage. MongoDB stores document metadata and an opaque private reference to the corresponding storage object.
 
 ### 5.2 Provider-Independent Adapter
 
@@ -90,21 +90,21 @@ The A3/A4 application layer depends on a provider-independent storage interface.
 Required capabilities include:
 
 - Upload a private object.
-- Delete an object.
+- Delete an object idempotently.
 - Check object existence when needed for recovery.
-- Create a short-lived access URL for an authorized object or support backend streaming.
+- Download an object for backend-authorized streaming.
 - Translate provider errors without exposing credentials or internal details.
 
-Illustrative interface only:
+Illustrative provider-independent port:
 
 ```js
 storage.upload({ objectKey, fileStream, contentType });
 storage.delete({ objectKey });
 storage.exists({ objectKey });
-storage.createSignedUrl({ objectKey, expiresInSeconds });
+storage.download({ objectKey });
 ```
 
-These method names are illustrative, not a finalized public API.
+The adapter must not expose provider URLs or credentials to application services.
 
 ### 5.3 Storage References
 
@@ -119,7 +119,8 @@ Illustrative environment configuration:
 ```env
 SUPABASE_URL=
 SUPABASE_SERVICE_ROLE_KEY=
-SUPABASE_STORAGE_BUCKET=
+SUPABASE_STORAGE_BUCKET=tutorlink-documents-dev
+DOCUMENT_MAX_UPLOAD_BYTES=10485760
 ```
 
 - Keep the service-role key exclusively on the backend.
@@ -165,32 +166,50 @@ Document uploads are handled by A3/A4:
 
 ### 7.2 Validation
 
-The allowed baseline formats are PDF, JPEG, and PNG. The backend validates actual file content/signature, detected MIME type, extension consistency, non-empty content, configured maximum size, document category/type once agreed, authenticated ownership, and upload authorization.
+The allowed formats are PDF, JPEG, and PNG. Validate file signatures, detected MIME type, extension consistency, and non-empty content. The maximum size is **10 MiB (10,485,760 bytes) per file**, configured as `DOCUMENT_MAX_UPLOAD_BYTES`; the backend must reject a missing or invalid limit rather than silently use a default.
 
-The numeric maximum file size and category-to-document-type mapping remain unresolved. The size must come from validated configuration; do not invent or silently apply a default. If required configuration is missing, fail safely.
+The tutor's category is read from the owned tutor profile, never trusted from the multipart request. At least one document matching that category is required before a profile submission:
 
-### 7.3 Upload Failure
+| Tutor category | Accepted document types |
+|---|---|
+| `CurrentUniversityStudent` | `StudentEnrollmentProof` or `AcademicTranscript` |
+| `UniversityGraduate` | `DegreeCertificate` or `AcademicTranscript` |
+| `QualifiedTeacher` | `TeachingQualificationCertificate` or `DegreeCertificate` |
 
-The system must avoid inconsistent records:
+Only these educational documents are accepted for the initial release. National identity documents are not required or accepted. A3/A4 rejects a type that does not match the tutor's stored category.
 
-- If object upload fails, a successful document record must not be returned.
-- If object upload succeeds but metadata persistence fails, attempt compensating object deletion.
-- If compensating deletion fails, retain durable retry/reconciliation work.
-- Failed operations are logged without exposing credentials or file contents.
+### 7.3 API Contract
+
+Create a document with `POST /api/v1/tutors/me/documents` using `multipart/form-data` with exactly these required fields:
+
+- `file`: one PDF, JPEG, or PNG file.
+- `documentType`: one of the category-allowed values in Section 7.2.
+
+The tutor must be authenticated and have an existing tutor profile. The server reads category from that profile; clients cannot submit or override category. A successful upload returns HTTP 201 with the standard success envelope and `data.document` containing only `id`, `documentType`, verification `status` (`Pending`), detected `contentType`, `sizeBytes`, and `createdAt`. It never includes the original filename, storage key, storage state, bucket, or URL.
+
+Use the standard error envelope with these status/code pairs: 400 `VALIDATION_FAILED` for missing or malformed fields; 400 `DOCUMENT_TYPE_NOT_ALLOWED` for a category mismatch; 401 authentication required; 403 tutor role required; 404 `PROFILE_NOT_FOUND`; 413 `UPLOAD_TOO_LARGE`; 415 `UNSUPPORTED_FILE_TYPE`; 503 `STORAGE_UNAVAILABLE` for provider outages. The existing document list/replacement routes use the same `file` and `documentType` fields for replacement.
+
+File content is streamed through the backend after per-request authorization: `GET /api/v1/tutors/me/documents/:docId/content` for the owner and `GET /api/v1/admin/tutors/:id/documents/:docId/content` for an authorized administrator. The existing `GET /api/v1/tutors/me/documents` and `GET /api/v1/admin/tutors/:id/documents` routes return metadata only.
+
+### 7.4 Upload Failure
+
+The upload flow reserves a `VerificationDocument` metadata record with `storageState: Uploading` and a server-generated object key before sending bytes to Supabase. The verification status remains separate from storage state. The backend changes storage state to `Available` only after the object upload succeeds. Until then, the document is not downloadable or eligible for profile submission.
+
+If upload fails, mark the reservation `CleanupPending`, attempt idempotent object deletion, and retain a durable cleanup job if deletion fails. If the database is unavailable after object upload, the durable `Uploading` reservation is reconciled as stale and its object is deleted; the tutor can retry. A failed cleanup-job write is recoverable from the `CleanupPending` reservation. Failed operations are logged without credentials, file content, or original filenames.
 
 ## 8. Secure File Access
 
 ### 8.1 Authorization
 
-Document access is controlled by the backend. The backend verifies that the requesting user is authorized before creating a signed URL or streaming a file. Knowing a document ID does not grant access.
+Document access is controlled by the backend. It verifies owner or administrator authorization and streams the file itself on every request. Knowing a document ID does not grant access.
 
 ### 8.2 Private Storage
 
-Verification documents must not be exposed through unrestricted public object URLs. Use an authorized retrieval mechanism. A short-lived signed URL may be used, or the backend may stream the file; the final choice and expiration policy remain open.
+Verification documents must not be exposed through public object URLs. The backend streams file content after checking tutor ownership or administrator authorization on every request. Do not return storage URLs, storage keys, or provider paths.
 
 ### 8.3 Response Restrictions
 
-Ordinary client-facing responses must not expose private storage credentials, internal storage paths, unnecessary object keys, private infrastructure configuration, or unauthorized signed URLs.
+Ordinary client-facing responses must not expose private storage credentials, internal storage paths, unnecessary object keys, private infrastructure configuration, or provider URLs.
 
 ## 9. Document Lifecycle
 
@@ -199,9 +218,11 @@ A3/A4 owns the lifecycle of each uploaded document. B3 controls whether document
 - A pending replacement must not destroy the currently active approved document before the relevant revision is approved.
 - A pending removal must not immediately remove a document that remains part of the published approved profile.
 - Rejected revision changes do not become published document changes.
-- Unused uploaded objects are handled under A3/A4's agreed cleanup and retention policy.
-- Upload alone does not publish or verify a document.
-- Exact document lifecycle states and transition rules must follow the agreed A3/A4 model; this document does not invent an enum.
+- Storage lifecycle is tracked separately from verification status with `Uploading`, `Available`, `CleanupPending`, and `Deleted` states.
+- Unused uploaded objects are removed by the durable cleanup process described in Section 11.3.
+- Upload alone does not publish a document or set credential verification to `Verified`.
+- An unsubmitted upload is deleted 30 days after upload. A reviewed document is deleted 30 days after the decision. A replaced document is deleted 30 days after replacement is decided. Account closure, deactivation, or a tutor deletion request triggers deletion within 30 days, or earlier once any hold ends.
+- Deletion is held for affected documents while a level 2 or 3 report or lawful authority request remains open. Record hold placement and release in the audit log without document content.
 
 ## 10. Integration with Tutor Profile
 
@@ -213,7 +234,7 @@ B3 communicates with A3/A4 through agreed application-service operations. Requir
 2. Validate document IDs, ownership, and eligibility for proposed changes.
 3. Apply approved document metadata changes using the MongoDB session supplied by B3.
 
-Exact method names and DTOs remain subject to agreement between Anwar and Bilisomsa.
+The required operations, ownership checks, document-ID inputs, metadata outputs, and transaction-session support are defined in the B3/A3/A4 integration contract. Concrete method names are internal to A3/A4 and may follow its existing conventions; no separate naming decision is required.
 
 ### 10.2 Approval
 
@@ -242,7 +263,7 @@ MongoDB transactions cannot automatically roll back Supabase Storage operations.
 
 ### 11.3 Cleanup and Retry
 
-A reliable cleanup/retry mechanism is required. An outbox or equivalent durable job mechanism may be used. The exact implementation, job states, and retry policy remain open, but cleanup must be recoverable and idempotent.
+Use a MongoDB `StorageCleanupJob` outbox with a unique object key, cleanup reason, `Pending`/`Processing`/`Completed`/`NeedsReview` state, attempt count, and next-attempt time. Create the cleanup job in the same MongoDB transaction as the metadata change that makes an object eligible for deletion. For failed uploads, the pre-upload metadata reservation is the durable recovery anchor; a scheduled reconciler converts stale `Uploading` reservations to cleanup work. Deletion is idempotent, including an already-missing object. Retry with exponential backoff capped at 24 hours; after eight failed attempts mark `NeedsReview` and alert an operator. Keep the job until deletion is confirmed.
 
 ## 12. Environment Configuration
 
@@ -251,7 +272,8 @@ Illustrative configuration names:
 ```env
 SUPABASE_URL=
 SUPABASE_SERVICE_ROLE_KEY=
-SUPABASE_STORAGE_BUCKET=
+SUPABASE_STORAGE_BUCKET=tutorlink-documents-dev
+DOCUMENT_MAX_UPLOAD_BYTES=10485760
 ```
 
 Rules:
@@ -269,7 +291,7 @@ A3/A4 must verify ownership and authorization, validate file content and metadat
 
 ## 14. Testing Requirements
 
-Tests should cover valid uploads, invalid file types, configured size limits, missing size configuration, unauthorized uploads/retrieval, cross-user access, provider failures, metadata persistence failures, compensation, pending replacement/removal, approval/rejection integration, cleanup/retry failures, missing storage configuration, signed URL expiry if used, and MongoDB session propagation.
+Tests should cover valid uploads, invalid file types, configured size limits, missing size configuration, unauthorized uploads/retrieval, cross-user access, provider failures, metadata persistence failures, compensation, pending replacement/removal, approval/rejection integration, cleanup/retry failures, missing storage configuration, streaming authorization, and MongoDB session propagation.
 
 Use a fake storage adapter for ordinary unit tests. Live Supabase integration tests should use a controlled development project and must not use real personal verification documents.
 
@@ -277,17 +299,7 @@ Use a fake storage adapter for ordinary unit tests. Live Supabase integration te
 
 | Decision | Responsible party | Status |
 |---|---|---|
-| Verify Supabase account onboarding and billing requirement | Backend team | Open |
-| Confirm bucket/environment strategy | Infrastructure owner | Open |
-| Confirm numeric maximum file size | Document Management owner | Open |
-| Confirm category-to-document-type mapping | Document and Tutor Profile owners | Open |
-| Finalize VerificationDocument schema | Document Management owner | Open |
-| Finalize document lifecycle states | Document Management owner | Open |
-| Finalize upload and retrieval API | Document Management owner | Open |
-| Confirm signed URL or backend-proxy access and expiry | Document Management owner | Open |
-| Finalize service interface with Tutor Profile | Anwar / Bilisomsa | Open |
-| Confirm cleanup and retry implementation | Infrastructure / Document Management | Open |
-| Confirm document retention and deletion policy | Backend team | Open |
+| Verify Supabase development project and private bucket are provisioned | Infrastructure owner | Open prerequisite |
 | Confirm production storage configuration and suitability | Infrastructure owner | Open |
 
 ## 16. Maintenance

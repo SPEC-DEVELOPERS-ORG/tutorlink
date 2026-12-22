@@ -68,7 +68,7 @@ Method names may follow the existing A3/A4 conventions; the ownership checks, in
 
 A submitted credential-related revision requiring re-verification sets `credentialStatus` to `Pending` as part of the profile review workflow. Upload alone does not set credentials to Verified. Profile approval and credential verification remain separate decisions.
 
-Object-storage operations are outside MongoDB transactions. The document module performs storage cleanup after metadata commits, using its reliable retry or outbox mechanism. Supabase-specific behavior is owned by the A3/A4 infrastructure adapter and must not leak into B3.
+Object-storage operations are outside MongoDB transactions. The document module performs storage cleanup after metadata commits through the durable `StorageCleanupJob` outbox. Supabase-specific behavior is owned by the A3/A4 infrastructure adapter and must not leak into B3.
 
 ## 6. Approval Transactions and Concurrency
 
