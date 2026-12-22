@@ -32,7 +32,7 @@ Use a separate `ProfileRevision` collection. Each revision stores:
 - Status, submission and review timestamps, reviewer, and decision details.
 - Append-only `revisionEvents`.
 
-`TutorProfile.currentRevisionId` references the active draft or submitted revision. `publishedProfile` remains the approved profile snapshot.
+`TutorProfile.currentRevisionId` references the active `Draft`, `Submitted`, or `CorrectionRequested` revision. `publishedProfile` remains the approved profile snapshot. While the pointer targets a `CorrectionRequested` revision, the tutor edits and resubmits that same revision; a new revision must not be created until the current revision reaches a terminal status (`Approved` or `Rejected`).
 
 Revision statuses are:
 
