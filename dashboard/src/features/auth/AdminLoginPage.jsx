@@ -67,6 +67,7 @@ export default function AdminLoginPage() {
             label="Phone number"
             htmlFor="phone-number"
             error={errors.phoneNumber}
+            hint
             hint="Use the phone number registered for the administrator account."
           >
             <Input

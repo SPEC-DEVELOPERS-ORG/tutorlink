@@ -15,6 +15,7 @@ import StatCard from '../../components/ui/StatCard';
 import { getAdministratorStatistics } from '../../services/api/adminApi';
 
 function numberOrDash(value) {
+  if (value === null || value === undefined) return '—';
   return Number.isFinite(Number(value)) ? Number(value).toLocaleString() : '—';
 }
 

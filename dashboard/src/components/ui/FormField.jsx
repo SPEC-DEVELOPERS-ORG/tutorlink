@@ -10,7 +10,11 @@ export default function FormField({ label, htmlFor, error, hint, children }) {
           {error}
         </span>
       ) : null}
-      {!error && hint ? <span className="form-hint">{hint}</span> : null}
+      {!error && hint ? (
+        <span id={htmlFor ? `${htmlFor}-hint` : undefined} className="form-hint">
+          {hint}
+        </span>
+      ) : null}
     </div>
   );
 }
