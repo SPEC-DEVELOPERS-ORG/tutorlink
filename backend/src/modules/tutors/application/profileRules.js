@@ -1,4 +1,5 @@
 import TutorProfileError from '../domain/TutorProfileError.js';
+import { tutorCategories } from '../domain/tutorProfileValues.js';
 
 export const materialFields = Object.freeze([
   'category', 'education', 'institution', 'picture', 'fullName',
@@ -30,6 +31,9 @@ export function validateProfileInput(input, { partial = false } = {}) {
   if (input.rates !== undefined && (!input.rates || typeof input.rates !== 'object' || Array.isArray(input.rates))) fail('VALIDATION_FAILED', 'rates must be an object.');
   for (const field of ['category', 'education', 'institution', 'picture', 'fullName', 'gender', 'description']) {
     if (input[field] !== undefined && typeof input[field] !== 'string') fail('VALIDATION_FAILED', `${field} must be a string.`);
+  }
+  if (input.category !== undefined && !tutorCategories.includes(input.category)) {
+    fail('VALIDATION_FAILED', `category must be one of: ${tutorCategories.join(', ')}.`);
   }
 }
 

@@ -12,6 +12,7 @@ const valid = {
 function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
   const userId = 'user-1';
   let profile = existingProfile;
+  let currentDocuments = documents;
   const revisions = new Map();
   let revisionSequence = 0;
   const audit = [];
@@ -42,13 +43,32 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     users: { findById: async () => user, save: async () => {} },
     auditLog: { create: async (records) => { audit.push(...records); } },
     documents: {
-      getTutorDocuments: async () => documents,
+      getTutorDocuments: async () => currentDocuments,
       validatePendingDocumentChanges: async () => {},
       applyApprovedDocumentChanges: async (_tutorId, changes) => appliedDocuments.push(...changes),
     },
     withTransaction: async (work) => work({ id: 'session-1' }),
   });
-  return { service, profiles, revisions, audit, appliedDocuments, userId, user, get profile() { return profile; } };
+  return {
+    service,
+    profiles,
+    revisions,
+    audit,
+    appliedDocuments,
+    userId,
+    user,
+    setDocuments(value) { currentDocuments = value; },
+    get profile() { return profile; },
+  };
+}
+
+function latestSubmissionId(revision) {
+  return [...revision.revisionEvents].reverse().find((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED')._id;
+}
+
+function decide(context, action, reason, revision) {
+  const current = revision ?? [...context.revisions.values()].find((item) => item._id === context.profile.currentRevisionId);
+  return context.service.decide('admin-1', 'tutor-1', action, reason, latestSubmissionId(current));
 }
 
 test('tutor creates a Draft profile; duplicate profile creation is rejected', async () => {
@@ -72,7 +92,7 @@ test('initial submission creates a revision and approval publishes without verif
   const result = await context.service.submit(context.userId);
   assert.equal(result.revision.status, 'Submitted');
   assert.equal(result.profile.approvalStatus, 'Submitted');
-  const decision = await context.service.decide('admin-1', 'tutor-1', 'approve');
+  const decision = await decide(context, 'approve', undefined, result.revision);
   assert.equal(decision.profile.approvalStatus, 'Approved');
   assert.equal(decision.profile.credentialStatus, 'Pending');
   assert.equal(decision.profile.publishedProfile.fullName, 'Aster Tutor');
@@ -95,8 +115,8 @@ test('name changes remain pending until approval, then update User and published
   const revision = await context.service.update(context.userId, { fullName: 'New Name' });
   assert.equal(context.user.fullName, 'Aster Tutor');
   assert.equal(context.profile.publishedProfile.fullName, 'Aster Tutor');
-  await context.service.submit(context.userId);
-  const approved = await context.service.decide('admin-1', 'tutor-1', 'approve');
+  const submitted = await context.service.submit(context.userId);
+  const approved = await decide(context, 'approve', undefined, submitted.revision);
   assert.equal(approved.profile.publishedProfile.fullName, 'New Name');
   assert.equal(context.user.fullName, 'New Name');
   assert.equal(approved.revision._id, revision._id);
@@ -106,7 +126,7 @@ test('correction and resubmission reuse the revision and preserve submitted snap
   const context = setup({ documents: [{ id: 'doc-1' }] });
   await context.service.create(context.userId, valid);
   const submitted = await context.service.submit(context.userId);
-  await context.service.decide('admin-1', 'tutor-1', 'requestChanges', 'Please correct the institution.');
+  await decide(context, 'requestChanges', 'Please correct the institution.', submitted.revision);
   const edited = await context.service.update(context.userId, { institution: 'Corrected University' });
   assert.equal(edited._id, submitted.revision._id);
   const resubmitted = await context.service.submit(context.userId);
@@ -118,20 +138,150 @@ test('rejected material revisions remain immutable history and leave published d
   const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
   const revision = await context.service.update(context.userId, { institution: 'Proposed University' });
   await context.service.submit(context.userId);
-  const rejected = await context.service.decide('admin-1', 'tutor-1', 'reject', 'Not supported by documents.');
+  const rejected = await decide(context, 'reject', 'Not supported by documents.');
   assert.equal(rejected.revision._id, revision._id);
   assert.equal(rejected.revision.status, 'Rejected');
   assert.equal(rejected.profile.publishedProfile.institution, 'Jimma University');
 });
 
 test('document changes validate operation shape and do not publish before approval', async () => {
-  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} } });
+  const context = setup({
+    existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} },
+    documents: [{ id: 'doc-1' }, { id: 'doc-2' }],
+  });
   await assert.rejects(context.service.update(context.userId, {}, [{ operation: 'remove' }]), { code: 'VALIDATION_FAILED' });
   const revision = await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
   assert.equal(revision.documentChanges[0].operation, 'remove');
   assert.deepEqual(context.appliedDocuments, []);
   await context.service.submit(context.userId);
-  await context.service.decide('admin-1', 'tutor-1', 'approve');
+  await decide(context, 'approve');
   assert.deepEqual(context.appliedDocuments, [{ operation: 'remove', documentId: 'doc-1' }]);
   assert.equal(context.profile.credentialStatus, 'Pending');
+});
+
+test('submission rejects a revision that removes the tutor\'s last supporting document', async () => {
+  const context = setup({
+    existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} },
+    documents: [{ id: 'doc-1' }],
+  });
+  await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
+
+  await assert.rejects(
+    context.service.submit(context.userId),
+    { code: 'PROFILE_INCOMPLETE' },
+  );
+  assert.equal(context.profile.approvalStatus, 'Approved');
+  assert.deepEqual(context.appliedDocuments, []);
+});
+
+test('approval rechecks that a supporting document remains after revision removals', async () => {
+  const context = setup({
+    existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} },
+    documents: [{ id: 'doc-1' }, { id: 'doc-2' }],
+  });
+  await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
+  const submitted = await context.service.submit(context.userId);
+  context.setDocuments([{ id: 'doc-1' }]);
+
+  await assert.rejects(
+    decide(context, 'approve', undefined, submitted.revision),
+    { code: 'PROFILE_INCOMPLETE' },
+  );
+  assert.equal(submitted.revision.status, 'Submitted');
+  assert.equal(context.profile.approvalStatus, 'Approved');
+  assert.deepEqual(context.appliedDocuments, []);
+});
+
+test('an explicit empty documentChanges list cancels a queued removal', async () => {
+  const context = setup({
+    existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} },
+    documents: [{ id: 'doc-1' }, { id: 'doc-2' }],
+  });
+  const revision = await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
+  const cleared = await context.service.update(context.userId, {}, []);
+  assert.equal(cleared._id, revision._id);
+  assert.deepEqual(cleared.documentChanges, []);
+  await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
+  const clearedAlongsideProfileEdit = await context.service.update(context.userId, { description: 'Keep this minor edit' }, []);
+  assert.deepEqual(clearedAlongsideProfileEdit.documentChanges, []);
+  assert.equal(context.profile.publishedProfile.description, 'Keep this minor edit');
+  const submitted = await context.service.submit(context.userId);
+  await decide(context, 'approve', undefined, submitted.revision);
+  assert.deepEqual(context.appliedDocuments, []);
+});
+
+test('an explicit empty documentChanges list clears an initial correction revision', async () => {
+  const context = setup({ documents: [{ id: 'doc-1' }, { id: 'doc-2' }] });
+  await context.service.create(context.userId, valid);
+  const initial = await context.service.submit(context.userId);
+  await decide(context, 'requestChanges', 'Correct the profile.', initial.revision);
+  const revision = await context.service.update(context.userId, {}, [{ operation: 'remove', documentId: 'doc-1' }]);
+  const cleared = await context.service.update(context.userId, { institution: 'Corrected University' }, []);
+  assert.equal(cleared._id, revision._id);
+  assert.deepEqual(cleared.documentChanges, []);
+  assert.equal(cleared.proposedProfile.institution, 'Corrected University');
+});
+
+test('later edits update a Draft initial revision proposal', async () => {
+  const context = setup({ documents: [{ id: 'doc-1' }] });
+  await context.service.create(context.userId, valid);
+  const revision = await context.service.update(context.userId, { fullName: 'New Name' });
+  const updated = await context.service.update(context.userId, { institution: 'Updated University' });
+  assert.equal(updated._id, revision._id);
+  assert.equal(updated.proposedProfile.institution, 'Updated University');
+  const submitted = await context.service.submit(context.userId);
+  const approved = await decide(context, 'approve', undefined, submitted.revision);
+  assert.equal(approved.profile.publishedProfile.institution, 'Updated University');
+});
+
+test('material approval preserves a minor edit made after submission', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
+  await context.service.update(context.userId, { institution: 'Proposed University' });
+  const submitted = await context.service.submit(context.userId);
+  await context.service.update(context.userId, { rates: { amount: 200, pricingUnit: 'hour', currency: 'ETB' } });
+  const approved = await decide(context, 'approve', undefined, submitted.revision);
+  assert.equal(approved.profile.institution, 'Proposed University');
+  assert.equal(approved.profile.rates.amount, 200);
+  assert.equal(approved.profile.publishedProfile.rates.amount, 200);
+});
+
+test('an approved profile cannot be submitted again without a material revision', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} } });
+  await assert.rejects(context.service.submit(context.userId), { code: 'INVALID_PROFILE_STATE' });
+  assert.equal(context.profile.approvalStatus, 'Approved');
+  assert.equal(context.profile.credentialStatus, 'Verified');
+});
+
+test('decision requires the latest submission event and rejects a stale submission', async () => {
+  const context = setup({ documents: [{ id: 'doc-1' }] });
+  await context.service.create(context.userId, valid);
+  const first = await context.service.submit(context.userId);
+  const firstSubmissionId = latestSubmissionId(first.revision);
+  await context.service.decide('admin-1', 'tutor-1', 'requestChanges', 'Please correct the institution.', firstSubmissionId);
+  await context.service.update(context.userId, { institution: 'Resubmitted University' });
+  const resubmitted = await context.service.submit(context.userId);
+  await assert.rejects(
+    context.service.decide('admin-1', 'tutor-1', 'approve', undefined, firstSubmissionId),
+    { code: 'STALE_REVISION' },
+  );
+  const approved = await decide(context, 'approve', undefined, resubmitted.revision);
+  assert.equal(approved.profile.approvalStatus, 'Approved');
+});
+
+test('review status exposes the active revision state and correction reason', async () => {
+  const context = setup({ documents: [{ id: 'doc-1' }] });
+  await context.service.create(context.userId, valid);
+  const submitted = await context.service.submit(context.userId);
+  await decide(context, 'requestChanges', 'Please correct the institution.', submitted.revision);
+  const status = await context.service.reviewStatus(context.userId);
+  assert.equal(status.approvalStatus, 'ChangesRequested');
+  assert.equal(status.credentialStatus, 'Pending');
+  assert.equal(status.revision.status, 'CorrectionRequested');
+  assert.equal(status.revision.decisionReason, 'Please correct the institution.');
+});
+
+test('invalid tutor categories are rejected before a revision is stored', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} } });
+  await assert.rejects(context.service.update(context.userId, { category: 'invalid' }), { code: 'VALIDATION_FAILED' });
+  assert.equal(context.revisions.size, 0);
 });
