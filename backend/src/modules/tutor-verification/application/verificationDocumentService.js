@@ -1,4 +1,5 @@
 import VerificationDocumentError from '../domain/VerificationDocumentError.js';
+import { randomUUID } from 'node:crypto';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
 
 function toDocumentDto(document) {
@@ -116,20 +117,37 @@ export default function createVerificationDocumentService({
     }).select('+storageKey').limit(limit).lean().exec();
 
     for (const document of stale) {
-      await VerificationDocument.updateOne(
-        { _id: document._id, storageState: 'Uploading' },
-        { $set: { storageState: 'CleanupPending' } },
-      );
-      await StorageCleanupJob.updateOne({ objectKey: document.storageKey }, {
-        $setOnInsert: { objectKey: document.storageKey, reason: 'UploadFailure', status: 'Pending', attemptCount: 0, nextAttemptAt: now },
-      }, { upsert: true });
+      if (typeof withDatabaseTransaction === 'function') {
+        await withDatabaseTransaction(async (session) => {
+          const changed = await VerificationDocument.updateOne(
+            { _id: document._id, storageState: 'Uploading' },
+            { $set: { storageState: 'CleanupPending' } }, { session },
+          );
+          if (changed.modifiedCount) await StorageCleanupJob.updateOne({ objectKey: document.storageKey }, {
+            $setOnInsert: { objectKey: document.storageKey, reason: 'UploadFailure', status: 'Pending', attemptCount: 0, nextAttemptAt: now },
+          }, { upsert: true, session });
+        });
+      } else {
+        await StorageCleanupJob.updateOne({ objectKey: document.storageKey }, {
+          $setOnInsert: { objectKey: document.storageKey, reason: 'UploadFailure', status: 'Pending', attemptCount: 0, nextAttemptAt: now },
+        }, { upsert: true });
+        await VerificationDocument.updateOne(
+          { _id: document._id, storageState: 'Uploading' },
+          { $set: { storageState: 'CleanupPending' } },
+        );
+      }
     }
 
     let processed = 0;
     while (processed < limit) {
+      const claimToken = randomUUID();
+      const claimExpiresAt = new Date(now.getTime() + 5 * 60_000);
       const job = await StorageCleanupJob.findOneAndUpdate(
-        { status: 'Pending', nextAttemptAt: { $lte: now } },
-        { $set: { status: 'Processing', lastAttemptAt: now } },
+        { $or: [
+          { status: 'Pending', nextAttemptAt: { $lte: now } },
+          { status: 'Processing', claimExpiresAt: { $lte: now } },
+        ] },
+        { $set: { status: 'Processing', lastAttemptAt: now, claimToken, claimExpiresAt } },
         { new: true, sort: { nextAttemptAt: 1 } },
       ).exec();
       if (!job) break;
@@ -139,14 +157,15 @@ export default function createVerificationDocumentService({
           { storageKey: job.objectKey },
           { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
         );
-        await StorageCleanupJob.updateOne({ _id: job._id }, { $set: { status: 'Completed' } });
+        await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken },
+          { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } });
       } catch {
         const attemptCount = job.attemptCount + 1;
         const terminal = attemptCount >= 8;
         const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
-        await StorageCleanupJob.updateOne({ _id: job._id }, {
+        await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken }, {
           $set: { status: terminal ? 'NeedsReview' : 'Pending', attemptCount,
-            nextAttemptAt: new Date(now.getTime() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED' },
+            nextAttemptAt: new Date(now.getTime() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED', claimToken: null, claimExpiresAt: null },
         });
         if (terminal) console.error('Document storage cleanup requires operator review.');
       }
@@ -182,9 +201,15 @@ export default function createVerificationDocumentService({
         buffer: file.buffer,
         contentType: fileMetadata.contentType,
       });
+      const completed = await VerificationDocument.updateOne(
+        { _id: document._id, storageState: 'Uploading' },
+        { $set: { storageState: 'Available', uploadedAt: new Date() } },
+      );
+      if (!completed.modifiedCount) {
+        throw new Error('Upload reservation was claimed for cleanup.');
+      }
       document.storageState = 'Available';
       document.uploadedAt = new Date();
-      await document.save();
       return toDocumentDto(document);
     } catch {
       await compensateUpload(document);
