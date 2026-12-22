@@ -84,7 +84,7 @@ This document defines project-wide implementation tasks. Individual responsibili
 - [ ] **P0** Initialize the Node.js and Express.js backend.
 - [ ] **P0** Establish the backend Modular Monolith structure and its Clean Architecture layers.
 - [ ] **P0** Configure the MongoDB Atlas development database and connect through Mongoose.
-- [ ] **P0** Create and configure the Cloudflare R2 development bucket for private supporting documents.
+- [ ] **P0** Create and configure a private Supabase Storage development bucket for supporting documents; keep the production provider decision open.
 - [ ] **P1** Create documentation directories for architecture, API, database, security, testing, and deployment.
 - [ ] **P1** Configure consistent JavaScript formatting, linting, and development scripts.
 - [ ] **P0** Establish naming conventions, error-handling conventions, API conventions, and shared implementation standards.
@@ -114,7 +114,7 @@ tutorlink/
 └── git-workflow.md
 ```
 
-Do not create folders that the project does not need. The mobile application and administrator dashboard must communicate with the backend API; neither frontend should connect directly to MongoDB Atlas or Cloudflare R2.
+Do not create folders that the project does not need. The mobile application and administrator dashboard must communicate with the backend API; neither frontend should connect directly to MongoDB Atlas or private object storage.
 
 ## 4. Phase 1 — Research & Product Definition
 
@@ -147,7 +147,8 @@ Do not create folders that the project does not need. The mobile application and
 
 ### Research questions
 
-- [ ] Are the tutor categories and acceptable supporting-document types clearly defined before implementation?
+- [ ] Are tutor categories, supporting-document types, and category-to-document-type mapping agreed before implementation?
+- [ ] Is the numeric maximum upload size per file agreed before upload validation is finalized?
 - [ ] Are the required fields and material-change rules for tutor profiles agreed?
 - [ ] Are profile approval and credential verification implemented as separate states and operations?
 - [ ] Are all request and arrangement status transitions defined and enforceable?
@@ -218,10 +219,10 @@ The administrator journey includes secure login to the web dashboard, reviewing 
 - [ ] **P0** Define the boundaries and responsibilities of the authentication, parent, tutor, verification, search, request, review, notification, and administration modules.
 - [ ] **P0** Define how both frontend applications communicate with the shared REST API over HTTPS in production.
 - [ ] **P0** Define how the backend accesses MongoDB Atlas through Mongoose.
-- [ ] **P0** Define how the backend accesses Cloudflare R2 through a storage abstraction.
-- [ ] **P0** Ensure frontend applications never connect directly to MongoDB Atlas or Cloudflare R2.
+- [ ] **P0** Define how the backend accesses Supabase Storage for development through a provider-independent storage abstraction; keep production provider approval open.
+- [ ] **P0** Ensure frontend applications never connect directly to MongoDB Atlas or private object storage.
 - [ ] **P0** Define authentication and role-based authorization boundaries for Parent/Guardian, Tutor, and Administrator.
-- [ ] **P0** Define private-file access through backend authorization and short-lived, object-specific presigned URLs or backend streaming after authorization.
+- [ ] **P0** Define private-file access through backend authorization and short-lived, object-specific signed URLs or backend streaming after authorization.
 - [ ] **P0** Define the cross-origin policy so the backend accepts browser requests only from the configured administrator-dashboard origin.
 - [ ] **P1** Define scheduled-process architecture for automatic completion, service-address clearing, and document deletion.
 - [ ] **P1** Document security and privacy boundaries for phone numbers, service addresses, supporting documents, and audit records.
@@ -240,7 +241,7 @@ Applications / services:
 - Administrator dashboard: React
 - Backend: Node.js + Express.js
 - Database: MongoDB Atlas, accessed through Mongoose
-- Private file storage: Cloudflare R2
+- Private file storage: Supabase Storage for development; production provider approval remains open
 - Scheduled execution: Cloudflare Workers with Cron Triggers
 
 Main components:
@@ -256,16 +257,16 @@ Main components:
 
 Communication:
 Both frontend applications call the shared REST API.
-The backend accesses MongoDB Atlas and Cloudflare R2.
+The backend accesses MongoDB Atlas and private object storage through its storage abstraction.
 Production API communication uses HTTPS.
 
 Data storage:
 MongoDB Atlas stores application records and file metadata.
-Cloudflare R2 stores supporting-document files.
+Supabase Storage stores supporting-document files in a private development bucket.
 Uploaded files must not be stored on the Render local filesystem.
 
 External integrations:
-Cloudflare R2 for private file storage.
+Supabase Storage for private file storage during development; production provider approval remains open.
 Cloudflare Workers/Cron Triggers for scheduled backend operations.
 
 Important constraints:
@@ -401,7 +402,7 @@ Adapt this phase to the documented Node.js/Express Modular Monolith and Clean Ar
 - [ ] **P0** Implement the Presentation Layer: routes, controllers, request-validation middleware, authentication middleware, and authorization middleware.
 - [ ] **P0** Implement the Application Layer: use cases, application services, and repository/service interfaces.
 - [ ] **P0** Implement the Domain Layer: domain entities, business rules, and domain-level validation.
-- [ ] **P0** Implement the Infrastructure Layer: Mongoose repository implementations, R2 storage integration, and technical configuration.
+- [ ] **P0** Implement the Infrastructure Layer: Mongoose repository implementations, the Supabase Storage development adapter, and technical configuration.
 - [ ] **P0** Implement manual dependency injection during application initialization.
 - [ ] **P0** Implement authentication and user-management endpoints.
 - [ ] **P0** Implement parent and tutor account/profile operations.
@@ -548,13 +549,13 @@ The project has two separate frontend applications. The mobile application serve
 
 Use this phase for the external services and scheduled operations included in the MVP. Real-time chat and external message delivery are not part of the MVP.
 
-- [ ] **P0** Identify and document Cloudflare R2 integration requirements.
-- [ ] **P0** Implement a backend storage interface so application logic is not tied directly to the R2 provider.
-- [ ] **P0** Configure private R2 storage for tutor supporting documents.
+- [ ] **P0** Identify and document Supabase Storage development integration requirements; keep production provider approval open.
+- [ ] **P0** Implement a provider-independent backend storage interface.
+- [ ] **P0** Configure private Supabase Storage for tutor supporting documents in development.
 - [ ] **P0** Store file metadata and storage references in MongoDB.
 - [ ] **P0** Ensure uploaded files are not stored on the Render local filesystem.
-- [ ] **P0** Authorize every document read through the backend before issuing a short-lived, single-object presigned URL or streaming the file.
-- [ ] **P0** Ensure private R2 buckets are not publicly accessible.
+- [ ] **P0** Authorize every document read through the backend before issuing a short-lived, single-object signed URL or streaming the file.
+- [ ] **P0** Ensure the Supabase Storage development bucket is private and not publicly accessible.
 - [ ] **P0** Implement in-app notifications through the backend notification module.
 - [ ] **P0** Define notification events for new requests, acceptance/decline, cancellation, completion confirmation, rejected completion, automatic completion, and review availability.
 - [ ] **P1** Configure Cloudflare Workers and Cron Triggers for the scheduled automatic-completion process.
@@ -629,7 +630,7 @@ For real-time or event-driven systems:
 - [ ] Test Express routes, controllers, application services, repositories, and MongoDB operations together.
 - [ ] Test Mongoose persistence and data relationships.
 - [ ] Test mobile and dashboard API contracts against the backend.
-- [ ] Test Cloudflare R2 upload, authorized access, and deletion.
+- [ ] Test Supabase Storage development upload, authorized access, and deletion.
 - [ ] Test administrator document access and denied access.
 - [ ] Test in-app notification creation and retrieval.
 - [ ] Test scheduled Worker-to-backend communication.
@@ -667,7 +668,7 @@ For real-time or event-driven systems:
 - [ ] Unauthorized or expired document URL.
 - [ ] Unauthorized attempt to access a service address.
 - [ ] Database connection failure.
-- [ ] R2 or external service failure.
+- [ ] Supabase Storage or external service failure.
 - [ ] Network interruption or API timeout.
 - [ ] Scheduled process timeout, retry, duplicate invocation, or missed run.
 - [ ] Duplicate completion or notification attempt.
@@ -679,7 +680,7 @@ For real-time or event-driven systems:
 - [ ] **P0** Connect the React Native mobile application to the deployed or local backend API.
 - [ ] **P0** Connect the React administrator dashboard to the same backend API.
 - [ ] **P0** Verify that both frontends use the agreed API contracts.
-- [ ] **P0** Verify that neither frontend accesses MongoDB Atlas or Cloudflare R2 directly.
+- [ ] **P0** Verify that neither frontend accesses MongoDB Atlas or private object storage directly.
 - [ ] **P0** Replace temporary mocks where real integrations are required.
 - [ ] **P0** Verify authentication and role-based access across both frontend applications.
 - [ ] **P0** Verify profile approval and credential verification as separate processes.
@@ -701,7 +702,7 @@ Where applicable, track:
 - [ ] Backend application errors and failed requests.
 - [ ] API response latency and health-check status.
 - [ ] Database connection and query failures.
-- [ ] R2 upload, access, and deletion failures.
+- [ ] Supabase Storage development upload, access, and deletion failures.
 - [ ] Scheduled-job execution, retry, and failure outcomes.
 - [ ] Automatic-completion, service-address-clearing, and document-deletion outcomes.
 - [ ] Important authentication, authorization, and administrative security events.
@@ -714,14 +715,14 @@ Avoid collecting or logging unnecessary sensitive user data. Do not log password
 ## 16. Phase 13 — Deployment & Release
 
 - [ ] **P0** Configure the MongoDB Atlas database for the selected development and demonstration environment.
-- [ ] **P0** Configure the Cloudflare R2 bucket and credentials for private document storage.
+- [ ] **P0** Configure the private Supabase Storage development bucket and backend credentials; keep production provider approval open.
 - [ ] **P0** Configure the backend as a Render Web Service.
 - [ ] **P0** Configure the React administrator dashboard for Cloudflare Pages.
 - [ ] **P0** Configure the React Native mobile application build using Expo.
 - [ ] **P0** Configure production environment variables and secrets outside source code.
 - [ ] **P0** Configure the backend's allowed dashboard origin for CORS.
-- [ ] **P0** Configure secure backend connections to MongoDB Atlas and Cloudflare R2.
-- [ ] **P0** Verify that uploaded files are stored only in R2 and not on the ephemeral Render filesystem.
+- [ ] **P0** Configure secure backend connections to MongoDB Atlas and Supabase Storage for development.
+- [ ] **P0** Verify that uploaded files are stored only in private object storage and not on the ephemeral Render filesystem.
 - [ ] **P0** Configure the protected scheduled-process endpoint and Cloudflare Worker secrets.
 - [ ] **P0** Deploy the backend and verify its health-check endpoint.
 - [ ] **P0** Deploy the administrator dashboard and verify API communication over HTTPS.
@@ -797,7 +798,7 @@ Where applicable:
 - [ ] Users receive the required in-app notifications.
 - [ ] Users can submit reports and administrators can handle reports and moderate reviews.
 - [ ] Administrators can manage accounts and view basic platform statistics.
-- [ ] Private documents are stored in R2 and accessed only after backend authorization.
+- [ ] Private documents are stored in Supabase Storage for development and accessed only after backend authorization.
 - [ ] Sensitive-data audit logging and scheduled data-lifecycle processes work.
 - [ ] Critical unit, integration, authorization, scheduled-process, and end-to-end tests pass.
 - [ ] No known release-blocking security or integration defects remain.
@@ -827,7 +828,7 @@ Define the smallest useful version of TutorLink that completes the core tutor-di
 - [ ] Parent ratings and optional reviews after an arrangement reaches `Completed`, including automatic completion after seven full days without a response.
 - [ ] In-app notifications for important events.
 - [ ] User reporting, review moderation, account management, and basic statistics.
-- [ ] Private supporting-document storage in Cloudflare R2.
+- [ ] Private supporting-document storage in Supabase Storage for development; production provider approval remains open.
 - [ ] Audit logging and required scheduled data-lifecycle processes.
 - [ ] Minimum security, authorization, unit, integration, and end-to-end testing.
 - [ ] Deployment of the backend and administrator dashboard, and an Expo mobile build.
@@ -924,7 +925,7 @@ Architecture, data contracts, privacy requirements, and endpoint authorization m
 
 - [ ] React Native/Expo mobile application, React admin dashboard, and Node.js/Express backend are initialized.
 - [ ] Modular Monolith and backend Clean Architecture boundaries are agreed.
-- [ ] MongoDB Atlas, Mongoose, and Cloudflare R2 responsibilities are defined.
+- [ ] MongoDB Atlas, Mongoose, and Supabase Storage development responsibilities are defined; production provider approval remains open.
 - [ ] Data model and API contracts are agreed.
 - [ ] Authentication, authorization, privacy, and file-access boundaries are clear.
 
