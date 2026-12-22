@@ -53,6 +53,14 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
+  if (err?.name === "AdministrationError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+    });
+  }
+
   if (err?.name === "ValidationError" || err?.name === "CastError") {
     return res.status(400).json({
       success: false,
