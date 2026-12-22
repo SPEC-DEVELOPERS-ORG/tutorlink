@@ -1,10 +1,10 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { tokens } from '../theme/tokens';
 
-export function ChipSelector({ label, options, selected = [], multi = true, onChange, error }) {
+export function ChipSelector({ label, options, selected = [], multi = true, allowDeselect = false, onChange, error }) {
   const toggleOption = (option) => {
     if (!multi) {
-      onChange(selected.includes(option) ? [] : [option]);
+      onChange(selected.includes(option) && allowDeselect ? [] : [option]);
       return;
     }
     if (selected.includes(option)) {

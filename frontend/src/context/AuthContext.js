@@ -10,47 +10,75 @@ export function AuthProvider({ children }) {
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isRestoring, setIsRestoring] = useState(true);
   const [restoreError, setRestoreError] = useState(null);
+  const [sessionNotice, setSessionNotice] = useState('');
+  const [canRetryLogout, setCanRetryLogout] = useState(false);
+  const [canRetryLocalCleanup, setCanRetryLocalCleanup] = useState(false);
+  const [passwordChangeComplete, setPasswordChangeComplete] = useState(false);
+  const [pendingTutorCategory, setPendingTutorCategory] = useState('');
 
   const sessionId = useRef(Date.now());
   const logoutPromise = useRef(null);
+  const userRef = useRef(user);
+  const pendingLogoutToken = useRef(null);
+  const pendingTutorPhone = useRef('');
+  userRef.current = user;
 
-  const handleUnauthorized = useCallback((rejectedToken) => {
+  const handleUnauthorized = useCallback((rejectedToken, code) => {
     void (async () => {
       const currentToken = await authStorage.getAccessToken();
-      if (rejectedToken && currentToken && rejectedToken !== currentToken) return;
-      await authStorage.clearAccessToken();
+      if (!rejectedToken || currentToken !== rejectedToken) return;
+      if (code === 'PASSWORD_CHANGE_REQUIRED') {
+        setMustChangePassword(true);
+        return;
+      }
+      sessionId.current += 1;
+      await authStorage.clearSession();
       setUser(null);
       setMustChangePassword(false);
     })();
   }, []);
 
-  const isAuthError = (err) => {
-    return err && (err.status === 401 || err.status === 403 || err.code === 'PASSWORD_CHANGE_REQUIRED');
-  };
-
   const refreshUser = useCallback(async () => {
-    setIsRestoring(true);
+    const refreshGeneration = sessionId.current;
+    if (!userRef.current) setIsRestoring(true);
     setRestoreError(null);
     try {
-      const token = await authStorage.getAccessToken();
-      if (!token) {
-        setUser(null);
-        setMustChangePassword(false);
+      const refreshToken = await authStorage.getRefreshToken();
+      if (!refreshToken) {
+        if (sessionId.current === refreshGeneration) {
+          setUser(null);
+          setMustChangePassword(false);
+        }
+        return;
+      }
+      const refreshed = await authApi.refresh(refreshToken);
+      if (sessionId.current !== refreshGeneration) return;
+      if (!refreshed?.accessToken) throw new Error('Session refresh did not return an access token.');
+      await authStorage.setAccessToken(refreshed.accessToken);
+      if (refreshed.refreshToken) await authStorage.setRefreshToken(refreshed.refreshToken);
+      if (refreshed.mustChangePassword) {
+        setUser((current) => current || refreshed.user || { role: 'unknown' });
+        setMustChangePassword(true);
         return;
       }
       const res = await authApi.getMe();
+      if (sessionId.current !== refreshGeneration) return;
       setUser(res.user);
       setMustChangePassword(Boolean(res.user?.mustChangePassword));
     } catch (err) {
-      if (isAuthError(err)) {
-        await authStorage.clearAccessToken();
+      if (sessionId.current !== refreshGeneration) return;
+      if (err?.code === 'PASSWORD_CHANGE_REQUIRED') {
+        setUser((current) => current || { role: 'unknown' });
+        setMustChangePassword(true);
+      } else if (err?.status === 401 || err?.status === 403 || err?.code === 'INVALID_REFRESH_TOKEN') {
+        await authStorage.clearSession();
         setUser(null);
         setMustChangePassword(false);
       } else {
         setRestoreError(err);
       }
     } finally {
-      setIsRestoring(false);
+      if (sessionId.current === refreshGeneration && !userRef.current) setIsRestoring(false);
     }
   }, []);
 
@@ -61,23 +89,50 @@ export function AuthProvider({ children }) {
   }, [handleUnauthorized, refreshUser]);
 
   const login = useCallback(async (payload) => {
-    await authStorage.clearAccessToken();
+    const operationId = ++sessionId.current;
+    await authStorage.clearSession();
+    if (sessionId.current !== operationId) return null;
     const session = await authApi.login(payload);
-    if (session.accessToken) {
-      await authStorage.setAccessToken(session.accessToken);
+    if (sessionId.current !== operationId) return null;
+    if (!session.accessToken || !session.refreshToken) {
+      if (sessionId.current === operationId) await authStorage.clearSession();
+      throw new Error('The sign-in response did not include the required mobile session tokens.');
+    }
+    await authStorage.setAccessToken(session.accessToken);
+    const refreshStored = await authStorage.setRefreshToken(session.refreshToken);
+    if (!refreshStored) {
+      if (sessionId.current === operationId) await authStorage.clearSession();
+      throw new Error('Secure session storage is unavailable. Please try again.');
+    }
+    if (sessionId.current !== operationId) return null;
+    setSessionNotice('');
+    setCanRetryLogout(false);
+    setCanRetryLocalCleanup(false);
+    if (session.user?.role !== 'tutor' || pendingTutorPhone.current !== payload.phoneNumber) {
+      setPendingTutorCategory('');
+      pendingTutorPhone.current = '';
     }
     setUser(session.user);
     setMustChangePassword(Boolean(session.user?.mustChangePassword || session.mustChangePassword));
     setRestoreError(null);
-    sessionId.current = Date.now();
+    sessionId.current += 1;
     return session.user;
   }, []);
 
   const register = useCallback(async (payload) => {
-    const currentSessionId = sessionId.current;
-    const result = await authApi.register(payload);
+    const currentSessionId = ++sessionId.current;
+    const { category, ...accountPayload } = payload;
+    setPendingTutorCategory('');
+    pendingTutorPhone.current = '';
+    await authStorage.clearSession();
+    if (sessionId.current !== currentSessionId) return null;
+    const result = await authApi.register(accountPayload);
     if (sessionId.current !== currentSessionId) {
       return null;
+    }
+    if (accountPayload.role === 'tutor') {
+      setPendingTutorCategory(category || '');
+      pendingTutorPhone.current = accountPayload.phoneNumber || '';
     }
     setRestoreError(null);
     return result;
@@ -86,6 +141,7 @@ export function AuthProvider({ children }) {
   const changePassword = useCallback(async (payload) => {
     const currentSessionId = sessionId.current;
     const currentGeneration = authStorage.getSessionGeneration();
+    const forcedChange = mustChangePassword;
     await authApi.changePassword(payload);
     if (
       sessionId.current !== currentSessionId ||
@@ -94,22 +150,21 @@ export function AuthProvider({ children }) {
       return;
     }
     setMustChangePassword(false);
-    try {
-      await refreshUser();
-    } catch {
-      // Password changed successfully; refresh failure does not re-enable the flag.
-    }
-  }, [refreshUser]);
+    if (forcedChange) setPasswordChangeComplete(true);
+    await refreshUser();
+  }, [mustChangePassword, refreshUser]);
 
   const logout = useCallback(async () => {
     if (logoutPromise.current) return logoutPromise.current;
-    const capturedSessionId = sessionId.current;
+    const capturedSessionId = ++sessionId.current;
     const capturedGeneration = authStorage.getSessionGeneration();
     const operation = (async () => {
       let serverLogoutSucceeded = false;
+      pendingLogoutToken.current = await authStorage.getRefreshToken();
       try {
-        await authApi.logout();
+        await authApi.logout(pendingLogoutToken.current);
         serverLogoutSucceeded = true;
+        pendingLogoutToken.current = null;
       } catch {
         serverLogoutSucceeded = false;
       }
@@ -119,11 +174,22 @@ export function AuthProvider({ children }) {
         sessionId.current === capturedSessionId &&
         authStorage.isSessionGeneration(capturedGeneration)
       ) {
-        localDeleted = await authStorage.clearAccessToken();
+        localDeleted = await authStorage.clearSession();
         setUser(null);
         setMustChangePassword(false);
         setRestoreError(null);
-        sessionId.current = Date.now();
+        sessionId.current += 1;
+      }
+
+      setPasswordChangeComplete(false);
+      if (sessionId.current === capturedSessionId || sessionId.current === capturedSessionId + 1) {
+        setSessionNotice(!localDeleted
+          ? 'Signed out, but secure token cleanup could not be confirmed. Sign in again to replace the local session.'
+          : !serverLogoutSucceeded
+            ? 'Signed out on this device, but server revocation was not confirmed.'
+            : '');
+        setCanRetryLogout(!serverLogoutSucceeded && Boolean(pendingLogoutToken.current));
+        setCanRetryLocalCleanup(!localDeleted);
       }
 
       return { serverLogoutSucceeded, localDeleted };
@@ -136,6 +202,28 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const retryServerLogout = useCallback(async () => {
+    if (!pendingLogoutToken.current) return false;
+    try {
+      await authApi.logout(pendingLogoutToken.current);
+      pendingLogoutToken.current = null;
+      setCanRetryLogout(false);
+      const localDeleted = await authStorage.clearSession();
+      setCanRetryLocalCleanup(!localDeleted);
+      setSessionNotice(localDeleted ? '' : 'Server sign out succeeded, but secure local cleanup still needs another try.');
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const retryLocalCleanup = useCallback(async () => {
+    const cleared = await authStorage.clearSession();
+    setCanRetryLocalCleanup(!cleared);
+    if (cleared && !pendingLogoutToken.current) setSessionNotice('');
+    return cleared;
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -144,10 +232,19 @@ export function AuthProvider({ children }) {
         isAuthenticated: Boolean(user),
         isRestoring,
         restoreError,
+        sessionNotice,
+        canRetryLogout,
+        canRetryLocalCleanup,
+        passwordChangeComplete,
+        acknowledgePasswordChange: () => setPasswordChangeComplete(false),
+        pendingTutorCategory,
+        clearPendingTutorCategory: () => setPendingTutorCategory(''),
         login,
         register,
         changePassword,
         logout,
+        retryServerLogout,
+        retryLocalCleanup,
         refreshUser,
         updateLocalUser: setUser,
       }}

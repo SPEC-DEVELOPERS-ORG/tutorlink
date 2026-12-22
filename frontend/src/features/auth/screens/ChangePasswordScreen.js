@@ -8,8 +8,8 @@ import { Card } from '../../../components/Card';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
 
-export function ChangePasswordScreen({ navigation }) {
-  const { changePassword } = useAuth();
+export function ChangePasswordScreen({ navigation, mandatoryChange = false, onContinue }) {
+  const { changePassword, logout, passwordChangeComplete } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -38,7 +38,7 @@ export function ChangePasswordScreen({ navigation }) {
   };
 
   return (
-    <ScreenContainer topSafeArea>
+    <ScreenContainer topSafeArea={mandatoryChange}>
       <Card>
         {feedback.text ? (
           <View
@@ -61,30 +61,37 @@ export function ChangePasswordScreen({ navigation }) {
           </View>
         ) : null}
 
-        <AppInput
+        {!passwordChangeComplete ? <AppInput
           label="Current Password"
           isPassword
           value={currentPassword}
           error={errors.currentPassword}
-          onChangeText={setCurrentPassword}
-        />
-        <AppInput
+          onChangeText={(value) => { setCurrentPassword(value); setErrors((current) => ({ ...current, currentPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+        /> : null}
+        {!passwordChangeComplete ? <AppInput
           label="New Password"
           isPassword
           value={newPassword}
           error={errors.newPassword}
-          onChangeText={setNewPassword}
-        />
-        <AppInput
+          onChangeText={(value) => { setNewPassword(value); setErrors((current) => ({ ...current, newPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+        /> : null}
+        {!passwordChangeComplete ? <AppInput
           label="Confirm New Password"
           isPassword
           value={confirmPassword}
           error={errors.confirmPassword}
-          onChangeText={setConfirmPassword}
-        />
+          onChangeText={(value) => { setConfirmPassword(value); setErrors((current) => ({ ...current, confirmPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+        /> : null}
 
-        <AppButton title="Update Password" loading={loading} onPress={() => void handleSave()} />
-        <AppButton title="Back" variant="secondary" onPress={() => navigation.goBack()} />
+        {!passwordChangeComplete ? <AppButton title="Update Password" loading={loading} onPress={() => void handleSave()} /> : null}
+        {mandatoryChange && passwordChangeComplete ? (
+          <AppButton title="Continue" onPress={onContinue} />
+        ) : null}
+        {mandatoryChange ? (
+          <AppButton title="Sign out" variant="secondary" loading={loading} onPress={() => void logout()} />
+        ) : (
+          <AppButton title="Back" variant="secondary" onPress={() => navigation.goBack()} />
+        )}
       </Card>
     </ScreenContainer>
   );

@@ -1,71 +1,65 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-const ACCESS_TOKEN_KEY = 'tutorlink_access_token';
-let memoryToken = null;
+const REFRESH_TOKEN_KEY = 'tutorlink_refresh_token';
+let memoryAccessToken = null;
+let accessTokenInitialized = false;
+let memoryRefreshToken = null;
+let refreshTokenInitialized = false;
 let sessionGeneration = 0;
 
 export const authStorage = {
-  getSessionGeneration() {
-    return sessionGeneration;
-  },
-  isSessionGeneration(generation) {
-    return sessionGeneration === generation;
-  },
+  getSessionGeneration() { return sessionGeneration; },
+  isSessionGeneration(generation) { return sessionGeneration === generation; },
   async getAccessToken() {
+    if (accessTokenInitialized) return memoryAccessToken;
+    accessTokenInitialized = true;
     if (Platform.OS === 'web') {
-      try {
-        return typeof window !== 'undefined' && window.sessionStorage
-          ? window.sessionStorage.getItem(ACCESS_TOKEN_KEY)
-          : memoryToken;
-      } catch {
-        return memoryToken;
-      }
+      try { globalThis.sessionStorage?.removeItem('tutorlink_access_token'); } catch { /* memory only */ }
+    } else {
+      try { await SecureStore.deleteItemAsync('tutorlink_access_token'); } catch { /* memory only */ }
     }
-    try {
-      return await SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
-    } catch {
-      return memoryToken;
-    }
+    return memoryAccessToken;
   },
-
   async setAccessToken(token) {
-    memoryToken = token;
-    if (Platform.OS === 'web') {
-      try {
-        if (typeof window !== 'undefined' && window.sessionStorage) {
-          window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
-        }
-      } catch {
-        // Fallback already in memory
-      }
-      return;
-    }
-    try {
-      await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, token);
-    } catch {
-      // Fallback already in memory
-    }
+    memoryAccessToken = token || null;
+    accessTokenInitialized = true;
   },
-
+  async getRefreshToken() {
+    if (refreshTokenInitialized) return memoryRefreshToken;
+    if (Platform.OS === 'web') return memoryRefreshToken;
+    try { return await SecureStore.getItemAsync(REFRESH_TOKEN_KEY); } catch { return memoryRefreshToken; }
+  },
+  async setRefreshToken(token) {
+    memoryRefreshToken = token || null;
+    refreshTokenInitialized = true;
+    if (Platform.OS !== 'web') {
+      try {
+        if (token) await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token);
+        else await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+      } catch { return false; }
+    }
+    return true;
+  },
   async clearAccessToken() {
     sessionGeneration += 1;
-    memoryToken = null;
-    if (Platform.OS === 'web') {
-      try {
-        if (typeof window !== 'undefined' && window.sessionStorage) {
-          window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
-        }
-        return true;
-      } catch {
-        return false;
-      }
+    memoryAccessToken = null;
+    accessTokenInitialized = true;
+    let cleared = true;
+    if (Platform.OS !== 'web') {
+      try { await SecureStore.deleteItemAsync('tutorlink_access_token'); } catch { cleared = false; }
     }
-    try {
-      await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY);
-      return true;
-    } catch {
-      return false;
-    }
+    return cleared;
+  },
+  async clearRefreshToken() {
+    memoryRefreshToken = null;
+    refreshTokenInitialized = true;
+    if (Platform.OS === 'web') return true;
+    try { await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY); return true; } catch { return false; }
+  },
+  async clearSession() {
+    const accessCleared = await this.clearAccessToken();
+    const refreshCleared = await this.clearRefreshToken();
+    return accessCleared && refreshCleared;
   },
 };

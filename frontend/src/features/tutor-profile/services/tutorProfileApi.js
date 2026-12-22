@@ -3,9 +3,9 @@ import { apiRequest } from '../../../services/apiClient';
 const ROOT = '/tutors/me';
 
 export const tutorProfileApi = {
-  get: () => apiRequest(ROOT),
-  create: (profile) => apiRequest(ROOT, { method: 'POST', body: profile }),
-  update: (profile) => apiRequest(ROOT, { method: 'PATCH', body: profile }),
+  get: (sessionAccessToken) => apiRequest(ROOT, { sessionAccessToken }),
+  create: (profile, sessionAccessToken) => apiRequest(ROOT, { method: 'POST', body: profile, sessionAccessToken }),
+  update: (profile, sessionAccessToken) => apiRequest(ROOT, { method: 'PATCH', body: profile, sessionAccessToken }),
   submit: () => apiRequest(`${ROOT}/submit`, { method: 'POST', body: {} }),
   status: () => apiRequest(`${ROOT}/review-status`),
   documents: () => apiRequest(`${ROOT}/documents`),

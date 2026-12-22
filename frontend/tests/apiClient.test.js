@@ -1,6 +1,10 @@
 jest.mock('../src/services/authStorage', () => ({
   authStorage: {
     getAccessToken: jest.fn(async () => 'synthetic-tutor-token'),
+    getRefreshToken: jest.fn(async () => 'synthetic-refresh-token'),
+    setAccessToken: jest.fn(async () => true),
+    setRefreshToken: jest.fn(async () => true),
+    clearSession: jest.fn(async () => true),
     getSessionGeneration: jest.fn(() => 7),
     isSessionGeneration: jest.fn(() => true),
   },
@@ -33,5 +37,33 @@ describe('mobile API client', () => {
       status: 401,
     });
     expect(authStorage.isSessionGeneration).toHaveBeenCalledWith(7);
+    expect(unauthorizedHandler).toHaveBeenCalledWith('synthetic-tutor-token');
+  });
+
+  test('sends the mobile client indicator and refreshes before retrying once', async () => {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({
+        ok: false, status: 401,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ code: 'AUTHENTICATION_REQUIRED' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ data: { accessToken: 'renewed-token' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ data: { result: true } }),
+      });
+    global.fetch = fetchMock;
+
+    await expect(apiRequest('/tutors/me')).resolves.toEqual({ result: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0][1].headers['x-client-type']).toBe('mobile');
+    expect(fetchMock.mock.calls[1][0]).toContain('/auth/refresh');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ refreshToken: 'synthetic-refresh-token' });
+    expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer renewed-token');
   });
 });

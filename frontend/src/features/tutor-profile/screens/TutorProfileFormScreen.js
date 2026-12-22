@@ -9,21 +9,15 @@ import { AppButton } from '../../../components/AppButton';
 import { LoadingState } from '../../../components/LoadingState';
 import { tutorProfileApi } from '../services/tutorProfileApi';
 import { validateTutorProfile } from '../../../utils/validators';
-import { JIMMA_NEIGHBORHOODS, SUBJECTS, GRADE_LEVELS, LANGUAGES, SCHEDULES } from '../../../config/constants';
+import { JIMMA_NEIGHBORHOODS, SUBJECTS, GRADE_LEVELS, LANGUAGES, SCHEDULES, TUTOR_CATEGORIES } from '../../../config/constants';
 import { useAuth } from '../../../context/AuthContext';
 import { authStorage } from '../../../services/authStorage';
-
-const TUTOR_CATEGORIES = [
-  { value: 'CurrentUniversityStudent', label: 'Current university student' },
-  { value: 'UniversityGraduate', label: 'University graduate' },
-  { value: 'QualifiedTeacher', label: 'Qualified teacher' },
-];
 
 const blank = { category: '', neighborhood: '', subjects: [], gradeLevels: [], languages: [], availability: [], hourlyRateEtb: '', education: '', experienceYears: '', bio: '' };
 
 export function TutorProfileFormScreen({ navigation }) {
-  const { user } = useAuth();
-  const [form, setForm] = useState(blank);
+  const { user, pendingTutorCategory, clearPendingTutorCategory } = useAuth();
+  const [form, setForm] = useState({ ...blank, category: pendingTutorCategory || '' });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -40,17 +34,25 @@ export function TutorProfileFormScreen({ navigation }) {
   };
   const loadProfile = useCallback(async () => {
     const generation = ++operationGeneration.current;
-    ownerToken.current = await authStorage.getAccessToken();
-    tutorProfileApi.get()
-      .then((data) => {
+    const token = await authStorage.getAccessToken();
+    if (operationGeneration.current !== generation) return;
+    if (ownerToken.current && ownerToken.current !== token) {
+      setForm({ ...blank, category: pendingTutorCategory || '' });
+      setProfileExists(false);
+      setProfileResolved(false);
+    }
+    ownerToken.current = token;
+    tutorProfileApi.get(token)
+      .then(async (data) => {
         if (operationGeneration.current !== generation) return;
+        if (await authStorage.getAccessToken() !== token) return;
         if (data) {
           setProfileExists(true);
           setProfileResolved(true);
           setForm((current) => ({
             ...current,
             ...data,
-            category: data.category || '',
+            category: data.category || current.category || pendingTutorCategory || '',
             hourlyRateEtb: String(data.hourlyRateEtb ?? data.rates?.amount ?? ''),
             experienceYears: String(data.experienceYears ?? ''),
           }));
@@ -69,7 +71,7 @@ export function TutorProfileFormScreen({ navigation }) {
       .finally(() => {
         if (operationGeneration.current === generation) setLoading(false);
       });
-  }, []);
+  }, [pendingTutorCategory]);
   useEffect(() => {
     loadProfile();
     return () => { operationGeneration.current += 1; };
@@ -93,15 +95,21 @@ export function TutorProfileFormScreen({ navigation }) {
         hourlyRateEtb: Number(form.hourlyRateEtb),
         experienceYears: Number(form.experienceYears),
       };
+      let hasProfile = profileExists;
       if (!profileResolved) {
-        const current = await tutorProfileApi.get();
-        setProfileExists(Boolean(current));
+        const current = await tutorProfileApi.get(initiatingToken);
+        hasProfile = Boolean(current);
+        setProfileExists(hasProfile);
         setProfileResolved(true);
       }
-      if (profileExists) await tutorProfileApi.update(payload);
-      else await tutorProfileApi.create(payload);
+      if (ownerToken.current !== initiatingToken || await authStorage.getAccessToken() !== initiatingToken) {
+        throw new Error('Your tutor session changed. Reopen this profile before saving.');
+      }
+      if (hasProfile) await tutorProfileApi.update(payload, initiatingToken);
+      else await tutorProfileApi.create(payload, initiatingToken);
       setProfileExists(true);
       setProfileResolved(true);
+      clearPendingTutorCategory();
       setMessage('Profile saved.');
     }
     catch (e) { setMessage(e.message); } finally { setSaving(false); }

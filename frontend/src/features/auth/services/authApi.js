@@ -1,4 +1,5 @@
 import { apiRequest } from '../../../services/apiClient';
+import { authStorage } from '../../../services/authStorage';
 
 export const authApi = {
   login(payload) {
@@ -17,8 +18,15 @@ export const authApi = {
       skipUnauthorizedRedirect: true,
     });
   },
-  logout() {
-    return apiRequest('/auth/logout', { method: 'POST', skipUnauthorizedRedirect: true });
+  logout(refreshToken) {
+    return apiRequest('/auth/logout', {
+      method: 'POST', body: { refreshToken }, skipUnauthorizedRedirect: true,
+    });
+  },
+  refresh(refreshToken) {
+    return apiRequest('/auth/refresh', {
+      method: 'POST', body: { refreshToken }, skipAuth: true, skipUnauthorizedRedirect: true,
+    });
   },
   getMe() {
     return apiRequest('/auth/me', { method: 'GET', skipUnauthorizedRedirect: true });

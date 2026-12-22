@@ -17,7 +17,7 @@ export function validateLoginForm(phoneNumber, password) {
   return errors;
 }
 
-export function validateRegisterForm({ fullName, phoneNumber, password, confirmPassword }) {
+export function validateRegisterForm({ fullName, phoneNumber, password, confirmPassword, role, category }) {
   const errors = {};
   if ((fullName || '').trim().length < 2) {
     errors.fullName = 'Full name must be at least 2 characters.';
@@ -34,6 +34,7 @@ export function validateRegisterForm({ fullName, phoneNumber, password, confirmP
   if (password !== confirmPassword) {
     errors.confirmPassword = 'Passwords do not match.';
   }
+  if (role === 'tutor' && !category) errors.category = 'Select your tutor eligibility category.';
   return errors;
 }
 
