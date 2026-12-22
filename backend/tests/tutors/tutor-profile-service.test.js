@@ -66,6 +66,18 @@ test('creation rejects missing required fields and non-tutor accounts', async ()
   await assert.rejects(service.create(context.userId, valid), { code: 'FORBIDDEN' });
 });
 
+test('profile input rejects categories outside the shared category list', async () => {
+  const context = setup({ documents: [] });
+  await assert.rejects(
+    context.service.create(context.userId, { ...valid, category: 'UnlistedTutorCategory' }),
+    { code: 'VALIDATION_FAILED' },
+  );
+  await assert.rejects(
+    context.service.update(context.userId, { category: 'UnlistedTutorCategory' }),
+    { code: 'VALIDATION_FAILED' },
+  );
+});
+
 test('initial submission creates a revision and approval publishes without verifying credentials', async () => {
   const context = setup({ documents: [{ id: 'doc-1' }] });
   await context.service.create(context.userId, valid);
