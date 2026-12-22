@@ -12,11 +12,16 @@ export function AuthProvider({ children }) {
   const [restoreError, setRestoreError] = useState(null);
 
   const sessionId = useRef(Date.now());
+  const logoutPromise = useRef(null);
 
-  const handleUnauthorized = useCallback(() => {
-    void authStorage.clearAccessToken();
-    setUser(null);
-    setMustChangePassword(false);
+  const handleUnauthorized = useCallback((rejectedToken) => {
+    void (async () => {
+      const currentToken = await authStorage.getAccessToken();
+      if (rejectedToken && currentToken && rejectedToken !== currentToken) return;
+      await authStorage.clearAccessToken();
+      setUser(null);
+      setMustChangePassword(false);
+    })();
   }, []);
 
   const isAuthError = (err) => {
@@ -80,8 +85,12 @@ export function AuthProvider({ children }) {
 
   const changePassword = useCallback(async (payload) => {
     const currentSessionId = sessionId.current;
+    const currentGeneration = authStorage.getSessionGeneration();
     await authApi.changePassword(payload);
-    if (sessionId.current !== currentSessionId) {
+    if (
+      sessionId.current !== currentSessionId ||
+      !authStorage.isSessionGeneration(currentGeneration)
+    ) {
       return;
     }
     setMustChangePassword(false);
@@ -93,21 +102,38 @@ export function AuthProvider({ children }) {
   }, [refreshUser]);
 
   const logout = useCallback(async () => {
-    let serverLogoutSucceeded = false;
+    if (logoutPromise.current) return logoutPromise.current;
+    const capturedSessionId = sessionId.current;
+    const capturedGeneration = authStorage.getSessionGeneration();
+    const operation = (async () => {
+      let serverLogoutSucceeded = false;
+      try {
+        await authApi.logout();
+        serverLogoutSucceeded = true;
+      } catch {
+        serverLogoutSucceeded = false;
+      }
+
+      let localDeleted = false;
+      if (
+        sessionId.current === capturedSessionId &&
+        authStorage.isSessionGeneration(capturedGeneration)
+      ) {
+        localDeleted = await authStorage.clearAccessToken();
+        setUser(null);
+        setMustChangePassword(false);
+        setRestoreError(null);
+        sessionId.current = Date.now();
+      }
+
+      return { serverLogoutSucceeded, localDeleted };
+    })();
+    logoutPromise.current = operation;
     try {
-      await authApi.logout();
-      serverLogoutSucceeded = true;
-    } catch {
-      serverLogoutSucceeded = false;
+      return await operation;
+    } finally {
+      logoutPromise.current = null;
     }
-
-    const localDeleted = await authStorage.clearAccessToken();
-    setUser(null);
-    setMustChangePassword(false);
-    setRestoreError(null);
-    sessionId.current = Date.now();
-
-    return { serverLogoutSucceeded, localDeleted };
   }, []);
 
   return (

@@ -38,6 +38,7 @@ export async function apiRequest(path, options = {}) {
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
 
   try {
+    const requestGeneration = authStorage.getSessionGeneration();
     const token = skipAuth ? null : await authStorage.getAccessToken();
     const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
     const response = await fetch(buildUrl(path, query), {
@@ -59,7 +60,13 @@ export async function apiRequest(path, options = {}) {
 
     if (!response.ok) {
       if (response.status === 401 && !skipUnauthorizedRedirect && unauthorizedHandler) {
-        unauthorizedHandler();
+        const currentToken = await authStorage.getAccessToken();
+        if (
+          authStorage.isSessionGeneration(requestGeneration) &&
+          (!token || token === currentToken)
+        ) {
+          unauthorizedHandler(token);
+        }
       }
 
       const message =

@@ -3,8 +3,15 @@ import * as SecureStore from 'expo-secure-store';
 
 const ACCESS_TOKEN_KEY = 'tutorlink_access_token';
 let memoryToken = null;
+let sessionGeneration = 0;
 
 export const authStorage = {
+  getSessionGeneration() {
+    return sessionGeneration;
+  },
+  isSessionGeneration(generation) {
+    return sessionGeneration === generation;
+  },
   async getAccessToken() {
     if (Platform.OS === 'web') {
       try {
@@ -42,6 +49,7 @@ export const authStorage = {
   },
 
   async clearAccessToken() {
+    sessionGeneration += 1;
     memoryToken = null;
     if (Platform.OS === 'web') {
       try {
