@@ -100,14 +100,34 @@ test('TutorProfile creation rejects unknown nested rate and availability fields'
       availability: { approvalStatus: 'Approved' },
     }),
     (error) => {
-      assert.deepEqual(error.errors, [
-        { field: 'availability.approvalStatus', message: 'This field is not accepted.' },
-      ]);
+      assert.ok(
+        error.errors.some((entry) => entry.field === 'availability.approvalStatus'),
+      );
+      assert.ok(error.errors.some((entry) => entry.field === 'availability'));
       return true;
     },
   );
 });
 
+test(
+  'TutorProfile creation rejects wrong types instead of relying on Mongoose casting',
+  () => {
+  for (const body of [
+    { rates: 'free' },
+    { rates: { amount: '150' } },
+    { availability: { dayOfWeek: 'Monday', startTime: '09:00', endTime: '10:00' } },
+    { availability: ['monday'] },
+    { subjects: 'Mathematics' },
+    { gradeLevels: [8] },
+    { experienceYears: '5' },
+    { description: 12 },
+  ]) {
+    assert.throws(
+      () => validateTutorProfileCreate(body),
+      (error) => error.code === 'VALIDATION_FAILED' && error.statusCode === 400,
+    );
+  }
+});
 test('TutorProfile creation requires a JSON object but allows an empty object', () => {
   for (const body of [undefined, null, [], 'profile']) {
     assert.throws(
