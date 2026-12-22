@@ -16,7 +16,10 @@ import { AppButton } from '../../../components/AppButton';
 const PARENT_ACKNOWLEDGMENTS = [
   { key: 'termsAccepted', label: 'I accept the Terms of Use.' },
   { key: 'privacyAccepted', label: 'I accept the Privacy Notice.' },
-  { key: 'learnerDataConsent', label: 'I consent to learner data processing.' },
+  {
+    key: 'learnerDataConsent',
+    label: 'I consent to learner data processing and sharing limited data and the service address with an accepted tutor.',
+  },
 ];
 
 const TUTOR_ACKNOWLEDGMENTS = [
@@ -50,6 +53,20 @@ export function RegisterScreen({ navigation }) {
 
   const toggleAcknowledgment = (key) => {
     setAcknowledgments((prev) => ({ ...prev, [key]: !prev[key] }));
+    setErrors((prev) => ({ ...prev, [key]: undefined }));
+  };
+
+  const resetForm = () => {
+    setRole('parent');
+    setFullName('');
+    setPhoneNumber('');
+    setNeighborhood('');
+    setPassword('');
+    setConfirmPassword('');
+    setAcknowledgments({});
+    setErrors({});
+    setSubmitError('');
+    setRegistered(false);
   };
 
   const handleRegister = async () => {
@@ -101,7 +118,7 @@ export function RegisterScreen({ navigation }) {
           <AppButton
             title="Create Another Account"
             variant="ghost"
-            onPress={() => setRegistered(false)}
+            onPress={resetForm}
           />
         </View>
       </ScreenContainer>
@@ -127,7 +144,18 @@ export function RegisterScreen({ navigation }) {
           options={['Parent / Guardian', 'Tutor']}
           multi={false}
           selected={[role === 'tutor' ? 'Tutor' : 'Parent / Guardian']}
-          onChange={(vals) => setRole(vals[0] === 'Tutor' ? 'tutor' : 'parent')}
+          onChange={(vals) => {
+            setRole(vals[0] === 'Tutor' ? 'tutor' : 'parent');
+            setAcknowledgments({});
+            setErrors((prev) => ({
+              ...prev,
+              termsAccepted: undefined,
+              privacyAccepted: undefined,
+              learnerDataConsent: undefined,
+              conductAccepted: undefined,
+              ageConfirmed: undefined,
+            }));
+          }}
         />
 
         <AppInput
@@ -135,7 +163,11 @@ export function RegisterScreen({ navigation }) {
           placeholder="e.g., Tolossa Bekele"
           value={fullName}
           error={errors.fullName}
-          onChangeText={setFullName}
+          onChangeText={(value) => {
+            setFullName(value);
+            setErrors((prev) => ({ ...prev, fullName: undefined }));
+            setSubmitError('');
+          }}
         />
 
         <AppInput
@@ -144,7 +176,11 @@ export function RegisterScreen({ navigation }) {
           keyboardType="phone-pad"
           value={phoneNumber}
           error={errors.phoneNumber}
-          onChangeText={setPhoneNumber}
+          onChangeText={(value) => {
+            setPhoneNumber(value);
+            setErrors((prev) => ({ ...prev, phoneNumber: undefined }));
+            setSubmitError('');
+          }}
         />
 
         <AppSelect
@@ -152,7 +188,10 @@ export function RegisterScreen({ navigation }) {
           value={neighborhood}
           options={JIMMA_NEIGHBORHOODS}
           placeholder="Select neighborhood"
-          onChange={setNeighborhood}
+          onChange={(value) => {
+            setNeighborhood(value);
+            setSubmitError('');
+          }}
         />
 
         <AppInput
@@ -161,7 +200,11 @@ export function RegisterScreen({ navigation }) {
           isPassword
           value={password}
           error={errors.password}
-          onChangeText={setPassword}
+          onChangeText={(value) => {
+            setPassword(value);
+            setErrors((prev) => ({ ...prev, password: undefined, confirmPassword: undefined }));
+            setSubmitError('');
+          }}
         />
 
         <AppInput
@@ -170,7 +213,11 @@ export function RegisterScreen({ navigation }) {
           isPassword
           value={confirmPassword}
           error={errors.confirmPassword}
-          onChangeText={setConfirmPassword}
+          onChangeText={(value) => {
+            setConfirmPassword(value);
+            setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+            setSubmitError('');
+          }}
         />
 
         <View style={styles.ackSection}>
