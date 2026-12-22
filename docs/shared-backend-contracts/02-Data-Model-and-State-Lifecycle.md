@@ -75,7 +75,7 @@ Represents parent-specific information associated with an existing User account.
 
 Represents tutor profile data and published information. B3 owns tutor profile data, published profile information, profile approval state, and the current revision reference.
 
-- `TutorProfile.currentRevisionId` references the active draft or submitted revision, as defined by the agreed integration contract.
+- `TutorProfile.currentRevisionId` references the active draft, submitted, or correction-requested revision, as defined by the agreed integration contract. It remains set until that revision becomes terminal.
 - `TutorProfile.publishedProfile` remains the approved snapshot.
 - `publishedProfile.fullName` is the name displayed on an approved tutor profile.
 - `TutorProfile` does not have a separate top-level `fullName`.
@@ -185,9 +185,9 @@ Relevant event types include:
 
 ### 5.7 Current Revision Reference
 
-`TutorProfile.currentRevisionId` references the active draft or submitted revision, as stated in the agreed integration contract. The published profile remains the approved snapshot.
+`TutorProfile.currentRevisionId` references the active draft, submitted, or correction-requested revision, as stated in the agreed integration contract. It remains set until that revision becomes terminal. The published profile remains the approved snapshot.
 
-The precise pointer behavior during `CorrectionRequested` must follow the agreed implementation of that contract; do not independently broaden the pointer definition in this document.
+During `CorrectionRequested`, the pointer continues to reference the revision being corrected and is cleared only when that revision becomes terminal.
 
 ### 5.8 Revision Numbering
 

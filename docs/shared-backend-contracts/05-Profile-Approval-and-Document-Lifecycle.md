@@ -42,7 +42,7 @@ Statuses:
 - `Approved`
 - `Rejected`
 
-`TutorProfile.currentRevisionId` references the active draft or submitted revision as established in the shared integration contract.
+`TutorProfile.currentRevisionId` references the active draft, submitted, or correction-requested revision as established in the shared integration contract. It remains set until that revision becomes terminal.
 
 ## 4. Lifecycle
 

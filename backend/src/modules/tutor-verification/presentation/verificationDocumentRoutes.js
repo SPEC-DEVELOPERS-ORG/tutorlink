@@ -9,7 +9,9 @@ function createUploadMiddleware(maxUploadBytes) {
       fileSize: Number.isSafeInteger(maxUploadBytes) ? maxUploadBytes : 1,
       files: 1,
       fields: 1,
-      parts: 2,
+      // Busboy counts the terminating multipart boundary toward `parts`.
+      // A file plus documentType therefore needs a limit of three.
+      parts: 3,
     },
   }).single('file');
 
