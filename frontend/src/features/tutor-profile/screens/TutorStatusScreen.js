@@ -8,6 +8,7 @@ import { tutorProfileApi } from '../services/tutorProfileApi';
 
 export function TutorStatusScreen({ navigation }) {
   const [data, setData] = useState(null); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const requestGeneration = useRef(0);
   const refresh = useCallback((generation = requestGeneration.current) => {
     const activeGeneration = generation;
@@ -34,9 +35,10 @@ export function TutorStatusScreen({ navigation }) {
   const submit = async () => {
     setBusy(true);
     setError('');
+    setSuccessMessage('');
     try {
       await tutorProfileApi.submit();
-      setError('');
+      setSuccessMessage('Profile submitted for review.');
       await refresh();
     } catch (e) {
       setError(e.message);
@@ -45,5 +47,5 @@ export function TutorStatusScreen({ navigation }) {
     }
   };
   if (loading) return <ScreenContainer><LoadingState message="Loading review status…" /></ScreenContainer>;
-  return <ScreenContainer><Text style={{ fontSize: 22, fontWeight: '700' }}>Profile review</Text>{error ? <Text accessibilityRole="alert">{error}</Text> : null}<Text>Profile approval: {data?.approvalStatus || data?.profileStatus || 'Unavailable'}</Text><Text>Credential verification: {data?.credentialStatus || 'Unavailable'}</Text><Text>These statuses are separate. Submitting documents does not approve a profile.</Text><AppButton title="Edit profile" variant="secondary" onPress={() => navigation.navigate('TutorProfileForm')} /><AppButton title="Submit profile for review" loading={busy} onPress={submit} /></ScreenContainer>;
+  return <ScreenContainer><Text style={{ fontSize: 22, fontWeight: '700' }}>Profile review</Text>{error ? <Text accessibilityRole="alert">{error}</Text> : null}{successMessage ? <Text accessibilityRole="status">{successMessage}</Text> : null}<Text>Profile approval: {data?.approvalStatus || data?.profileStatus || 'Unavailable'}</Text><Text>Credential verification: {data?.credentialStatus || 'Unavailable'}</Text><Text>These statuses are separate. Submitting documents does not approve a profile.</Text><AppButton title="Edit profile" variant="secondary" onPress={() => navigation.navigate('TutorProfileForm')} /><AppButton title="Submit profile for review" loading={busy} onPress={submit} /></ScreenContainer>;
 }

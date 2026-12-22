@@ -47,8 +47,8 @@ export function TutorDocumentsScreen({ navigation }) {
       if (result.canceled) return;
       if (!result.assets?.[0]) throw new Error('No document was selected.');
       await tutorProfileApi.uploadDocument(result.assets[0], type);
-      setMessage('Document submitted.');
       await refresh();
+      setMessage('Document submitted.');
     } catch (e) {
       setMessage(e?.message || 'Unable to select or submit the document.');
     } finally {
