@@ -5,12 +5,15 @@ import createVerificationDocumentService from '../../src/modules/tutor-verificat
 const tutorId = '65a000000000000000000001';
 const oldDocumentId = '65a000000000000000000002';
 const replacementDocumentId = '65a000000000000000000003';
+const userId = '65a000000000000000000010';
+const reviewId = '65a000000000000000000011';
 const session = { id: 'mongo-session' };
 
 function createQuery(executor, sessions) {
   return {
     sort() { return this; },
     select() { return this; },
+    limit() { return this; },
     session(value) {
       sessions.push(value);
       return this;
@@ -20,11 +23,18 @@ function createQuery(executor, sessions) {
   };
 }
 
-function setup(seed = []) {
+function setup(seed = [], {
+  cleanupSeed = [],
+  activeUserHold = false,
+  activeReviewHold = false,
+} = {}) {
   const documents = seed.map((document) => ({ ...document }));
-  const cleanupJobs = [];
+  const cleanupJobs = cleanupSeed.map((job) => ({ ...job }));
   const sessions = [];
   const findQueries = [];
+  const reportQueries = [];
+  const deletedObjects = [];
+  const cleanupWrites = [];
   const VerificationDocument = {
     find(filter) {
       findQueries.push(filter);
@@ -36,6 +46,9 @@ function setup(seed = []) {
           && (!requestedIds || requestedIds.includes(String(document._id))),
         );
       }, sessions);
+    },
+    findOne(filter) {
+      return createQuery(() => documents.find((entry) => entry.storageKey === filter.storageKey) ?? null, sessions);
     },
     findOneAndUpdate(filter, update, options) {
       sessions.push(options.session);
@@ -50,21 +63,83 @@ function setup(seed = []) {
         return document;
       }, sessions);
     },
-  };
-  const StorageCleanupJob = {
-    async updateOne(filter, update, options) {
-      sessions.push(options.session);
-      cleanupJobs.push({ filter, update, options });
+    async updateOne(filter, update) {
+      const document = documents.find((entry) =>
+        (filter.storageKey ? entry.storageKey === filter.storageKey : String(entry._id) === String(filter._id)),
+      );
+      if (!document) return { modifiedCount: 0 };
+      Object.assign(document, update.$set);
+      return { modifiedCount: 1 };
     },
   };
+  const StorageCleanupJob = {
+    findOneAndUpdate(_filter, update) {
+      return createQuery(() => {
+        const job = cleanupJobs.find((entry) =>
+          (entry.status === 'Pending' && entry.nextAttemptAt <= new Date())
+          || (entry.status === 'Processing' && entry.claimExpiresAt <= new Date()),
+        );
+        if (!job) return null;
+        Object.assign(job, update.$set);
+        return job;
+      }, sessions);
+    },
+    async updateOne(filter, update, options) {
+      if (options?.session) sessions.push(options.session);
+      cleanupWrites.push({ filter, update, options });
+      const job = cleanupJobs.find((entry) =>
+        filter.objectKey
+          ? entry.objectKey === filter.objectKey
+          : String(entry._id) === String(filter._id),
+      );
+      if (job) Object.assign(job, update.$set);
+      else cleanupJobs.push({ ...(update.$setOnInsert ?? {}), ...(update.$set ?? {}), ...filter });
+      return { modifiedCount: 1 };
+    },
+    async countDocuments(filter) {
+      return cleanupJobs.filter((job) => job.status === filter.status).length;
+    },
+  };
+  const TutorProfile = {
+    findById(id) {
+      return createQuery(() => String(id) === tutorId ? { _id: tutorId, userId } : null, sessions);
+    },
+  };
+  const Review = {
+    distinct(_field, filter) {
+      return createQuery(() => String(filter.tutorId) === userId ? [reviewId] : [], sessions);
+    },
+  };
+  const Report = {
+    async exists(filter) {
+      reportQueries.push(filter);
+      return filter.targetType === 'user' ? activeUserHold : activeReviewHold;
+    },
+  };
+  const storage = {
+    async delete({ objectKey }) { deletedObjects.push(objectKey); },
+  };
   const service = createVerificationDocumentService({
-    TutorProfile: {},
+    TutorProfile,
     VerificationDocument,
     StorageCleanupJob,
-    storage: {},
+    Report,
+    Review,
+    storage,
     maxUploadBytes: 10 * 1024 * 1024,
   });
-  return { service, documents, cleanupJobs, sessions, findQueries };
+  return {
+    service,
+    documents,
+    cleanupJobs,
+    sessions,
+    findQueries,
+    reportQueries,
+    deletedObjects,
+    cleanupWrites,
+    setActiveUserHold(value) { activeUserHold = value; },
+    setActiveReviewHold(value) { activeReviewHold = value; },
+  };
 }
 
 function document(id, tutor = tutorId, overrides = {}) {
@@ -116,18 +191,40 @@ test('validatePendingDocumentChanges rejects malformed or repeated document refe
 
   await assert.rejects(
     context.service.validatePendingDocumentChanges(tutorId, [
-      { operation: 'replace', documentId: oldDocumentId, replacementDocumentId: oldDocumentId },
+      { operation: 'replace', documentId: oldDocumentId, replacementDocumentId: oldDocumentId.toUpperCase() },
     ]),
     { code: 'VALIDATION_FAILED' },
   );
   await assert.rejects(
     context.service.validatePendingDocumentChanges(tutorId, [
       { operation: 'add', documentId: oldDocumentId },
-      { operation: 'remove', documentId: oldDocumentId },
+      { operation: 'remove', documentId: oldDocumentId.toUpperCase() },
     ]),
     { code: 'VALIDATION_FAILED' },
   );
   assert.equal(context.findQueries.length, 0);
+});
+
+test('canonicalizes uppercase document IDs before eligibility lookup and approval updates', async () => {
+  const context = setup([
+    document(oldDocumentId),
+    document(replacementDocumentId),
+  ]);
+  const uppercaseOldId = oldDocumentId.toUpperCase();
+  const uppercaseReplacementId = replacementDocumentId.toUpperCase();
+  const changes = [{
+    operation: 'replace',
+    documentId: uppercaseOldId,
+    replacementDocumentId: uppercaseReplacementId,
+  }];
+
+  await context.service.validatePendingDocumentChanges(tutorId, changes, { session });
+  assert.deepEqual(context.findQueries[0]._id.$in, [oldDocumentId, replacementDocumentId]);
+
+  await context.service.applyApprovedDocumentChanges(tutorId, changes, { session });
+  assert.equal(context.documents.find((entry) => entry._id === oldDocumentId).storageState, 'CleanupPending');
+  assert.equal(context.documents.find((entry) => entry._id === replacementDocumentId).storageState, 'Available');
+  assert.equal(context.cleanupJobs.length, 1);
 });
 
 test('validatePendingDocumentChanges rejects rejected or correction-requested documents for add and replacement', async () => {
@@ -163,9 +260,9 @@ test('applyApprovedDocumentChanges retires replaced documents and queues delayed
   assert.equal(context.documents.find((entry) => entry._id === oldDocumentId).storageState, 'CleanupPending');
   assert.equal(context.documents.find((entry) => entry._id === replacementDocumentId).storageState, 'Available');
   assert.equal(context.cleanupJobs.length, 1);
-  assert.equal(context.cleanupJobs[0].update.$setOnInsert.reason, 'Replacement');
-  assert.equal(context.cleanupJobs[0].options.session, session);
-  assert.ok(context.cleanupJobs[0].update.$setOnInsert.nextAttemptAt.getTime() > Date.now());
+  assert.equal(context.cleanupWrites[0].update.$setOnInsert.reason, 'Replacement');
+  assert.equal(context.cleanupWrites[0].options.session, session);
+  assert.ok(context.cleanupWrites[0].update.$setOnInsert.nextAttemptAt.getTime() > Date.now());
   assert.ok(context.sessions.every((value) => value === session));
 });
 
@@ -183,7 +280,7 @@ test('applyApprovedDocumentChanges leaves added documents in place and retires r
   assert.equal(context.documents.find((entry) => entry._id === replacementDocumentId).storageState, 'Available');
   assert.equal(context.documents.find((entry) => entry._id === oldDocumentId).storageState, 'CleanupPending');
   assert.equal(context.cleanupJobs.length, 1);
-  assert.equal(context.cleanupJobs[0].update.$setOnInsert.reason, 'Removal');
+  assert.equal(context.cleanupWrites[0].update.$setOnInsert.reason, 'Removal');
 });
 
 test('applyApprovedDocumentChanges refuses to mutate document metadata without a transaction session', async () => {
@@ -197,4 +294,65 @@ test('applyApprovedDocumentChanges refuses to mutate document metadata without a
   );
   assert.equal(context.documents[0].storageState, 'Available');
   assert.equal(context.cleanupJobs.length, 0);
+});
+
+test('runCleanupBatch defers a due job while a level 2/3 review report holds the tutor documents', async () => {
+  const objectKey = `tutors/${tutorId}/${oldDocumentId}`;
+  const context = setup([
+    document(oldDocumentId, tutorId, { storageState: 'CleanupPending' }),
+  ], {
+    cleanupSeed: [{
+      _id: 'cleanup-1',
+      objectKey,
+      reason: 'Replacement',
+      status: 'Pending',
+      attemptCount: 0,
+      nextAttemptAt: new Date(Date.now() - 1),
+    }],
+    activeReviewHold: true,
+  });
+
+  const result = await context.service.runCleanupBatch();
+
+  assert.deepEqual(context.deletedObjects, []);
+  assert.equal(context.cleanupJobs[0].status, 'Pending');
+  assert.equal(context.cleanupJobs[0].lastErrorCode, 'RETENTION_HOLD_ACTIVE');
+  assert.equal(context.cleanupJobs[0].claimToken, null);
+  assert.ok(context.cleanupJobs[0].nextAttemptAt > new Date());
+  assert.equal(result.deferred, 1);
+  assert.equal(context.reportQueries[0].targetType, 'user');
+  assert.equal(context.reportQueries[1].targetType, 'review');
+  assert.deepEqual(context.reportQueries[1].targetId.$in, [reviewId]);
+
+  context.setActiveReviewHold(false);
+  context.cleanupJobs[0].nextAttemptAt = new Date(Date.now() - 1);
+  const releasedResult = await context.service.runCleanupBatch();
+
+  assert.deepEqual(context.deletedObjects, [objectKey]);
+  assert.equal(context.documents[0].storageState, 'Deleted');
+  assert.equal(context.cleanupJobs[0].status, 'Completed');
+  assert.equal(releasedResult.deferred, 0);
+});
+
+test('runCleanupBatch rechecks a direct tutor report hold immediately before deleting the object', async () => {
+  const objectKey = `tutors/${tutorId}/${oldDocumentId}`;
+  const context = setup([
+    document(oldDocumentId, tutorId, { storageState: 'CleanupPending' }),
+  ], {
+    cleanupSeed: [{
+      _id: 'cleanup-2',
+      objectKey,
+      reason: 'Removal',
+      status: 'Pending',
+      attemptCount: 0,
+      nextAttemptAt: new Date(Date.now() - 1),
+    }],
+    activeUserHold: true,
+  });
+
+  await context.service.runCleanupBatch();
+
+  assert.deepEqual(context.deletedObjects, []);
+  assert.equal(context.cleanupJobs[0].lastErrorCode, 'RETENTION_HOLD_ACTIVE');
+  assert.equal(context.reportQueries[0].targetId, userId);
 });

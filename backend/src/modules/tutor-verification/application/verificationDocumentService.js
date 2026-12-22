@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
 
 const RETIRED_DOCUMENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+const RETENTION_HOLD_RECHECK_MS = 15 * 60_000;
 
 function fail(code, message, statusCode = 400) {
   throw new VerificationDocumentError({ code, message, statusCode });
@@ -13,6 +14,13 @@ function validateTutorId(tutorId) {
   if (!mongoose.isValidObjectId(tutorId)) {
     fail('VALIDATION_FAILED', 'A valid tutor profile ID is required.');
   }
+}
+
+function canonicalDocumentId(documentId, fieldPath) {
+  if (!mongoose.isValidObjectId(documentId)) {
+    fail('VALIDATION_FAILED', `${fieldPath} is invalid.`);
+  }
+  return new mongoose.Types.ObjectId(documentId).toHexString();
 }
 
 function normalizeDocumentChanges(changes) {
@@ -35,25 +43,32 @@ function normalizeDocumentChanges(changes) {
     if (Object.keys(change).some((field) => !allowedFields.includes(field))) {
       fail('VALIDATION_FAILED', `documentChanges[${index}] contains an unsupported field.`);
     }
-    if (!mongoose.isValidObjectId(change.documentId)) {
-      fail('VALIDATION_FAILED', `documentChanges[${index}].documentId is invalid.`);
-    }
-    if (change.operation === 'replace' && !mongoose.isValidObjectId(change.replacementDocumentId)) {
-      fail('VALIDATION_FAILED', `documentChanges[${index}].replacementDocumentId is invalid.`);
-    }
-    if (change.operation === 'replace' && String(change.documentId) === String(change.replacementDocumentId)) {
+    const documentId = canonicalDocumentId(
+      change.documentId,
+      `documentChanges[${index}].documentId`,
+    );
+    const replacementDocumentId = change.operation === 'replace'
+      ? canonicalDocumentId(
+        change.replacementDocumentId,
+        `documentChanges[${index}].replacementDocumentId`,
+      )
+      : undefined;
+    if (change.operation === 'replace' && documentId === replacementDocumentId) {
       fail('VALIDATION_FAILED', `documentChanges[${index}] cannot replace a document with itself.`);
     }
 
-    for (const id of [change.documentId, ...(change.operation === 'replace' ? [change.replacementDocumentId] : [])]) {
-      const normalizedId = String(id);
+    for (const normalizedId of [documentId, ...(change.operation === 'replace' ? [replacementDocumentId] : [])]) {
       if (usedIds.has(normalizedId)) {
         fail('VALIDATION_FAILED', `Document ${normalizedId} is referenced more than once in documentChanges.`);
       }
       usedIds.add(normalizedId);
     }
 
-    return change;
+    return {
+      ...change,
+      documentId,
+      ...(change.operation === 'replace' ? { replacementDocumentId } : {}),
+    };
   });
 }
 
@@ -82,6 +97,8 @@ export default function createVerificationDocumentService({
   TutorProfile,
   VerificationDocument,
   StorageCleanupJob,
+  Report,
+  Review,
   storage,
   maxUploadBytes,
   withDatabaseTransaction,
@@ -212,6 +229,61 @@ export default function createVerificationDocumentService({
     }
   }
 
+  async function hasActiveRetentionHold(objectKey) {
+    const document = await VerificationDocument.findOne({ storageKey: objectKey })
+      .select('+storageKey tutorId')
+      .lean()
+      .exec();
+    if (!document?.tutorId) {
+      throw new Error('Cannot resolve tutor ownership for document cleanup.');
+    }
+
+    const tutor = await TutorProfile.findById(document.tutorId)
+      .select('userId')
+      .lean()
+      .exec();
+    if (!tutor?.userId) {
+      throw new Error('Cannot resolve tutor account for document cleanup.');
+    }
+
+    const activeHoldFilter = {
+      handlingLevel: { $in: [2, 3] },
+      status: { $in: ['Open', 'Under Review'] },
+      isRetentionHoldActive: true,
+    };
+    const userHold = await Report.exists({
+      ...activeHoldFilter,
+      targetType: 'user',
+      targetId: tutor.userId,
+    });
+    if (userHold) return true;
+
+    const reviewIds = await Review.distinct('_id', { tutorId: tutor.userId }).exec();
+    if (!reviewIds.length) return false;
+
+    const reviewHold = await Report.exists({
+      ...activeHoldFilter,
+      targetType: 'review',
+      targetId: { $in: reviewIds },
+    });
+    return Boolean(reviewHold);
+  }
+
+  async function deferCleanupJob(job, now, reasonCode) {
+    await StorageCleanupJob.updateOne(
+      { _id: job._id, status: 'Processing', claimToken: job.claimToken },
+      {
+        $set: {
+          status: 'Pending',
+          nextAttemptAt: new Date(now.getTime() + RETENTION_HOLD_RECHECK_MS),
+          lastErrorCode: reasonCode,
+          claimToken: null,
+          claimExpiresAt: null,
+        },
+      },
+    );
+  }
+
   async function markDeleted(documentId) {
     await VerificationDocument.updateOne(
       { _id: documentId },
@@ -287,6 +359,7 @@ export default function createVerificationDocumentService({
     }
 
     let processed = 0;
+    let deferred = 0;
     while (processed < limit) {
       const claimTime = new Date();
       const claimToken = randomUUID();
@@ -300,6 +373,23 @@ export default function createVerificationDocumentService({
         { new: true, sort: { nextAttemptAt: 1 } },
       ).exec();
       if (!job) break;
+
+      let held;
+      try {
+        held = await hasActiveRetentionHold(job.objectKey);
+      } catch {
+        await deferCleanupJob(job, now, 'RETENTION_HOLD_CHECK_FAILED');
+        deferred += 1;
+        processed += 1;
+        continue;
+      }
+      if (held) {
+        await deferCleanupJob(job, now, 'RETENTION_HOLD_ACTIVE');
+        deferred += 1;
+        processed += 1;
+        continue;
+      }
+
       try {
         await storage.delete({ objectKey: job.objectKey });
         await VerificationDocument.updateOne(
@@ -321,7 +411,7 @@ export default function createVerificationDocumentService({
       processed += 1;
     }
     const needsReview = await StorageCleanupJob.countDocuments({ status: 'NeedsReview' });
-    return { reconciled: stale.length, processed, needsReview };
+    return { reconciled: stale.length, processed, deferred, needsReview };
   }
 
   async function uploadOwnDocument(userId, { file, documentType }) {
