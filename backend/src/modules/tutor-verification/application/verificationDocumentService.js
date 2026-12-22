@@ -318,57 +318,49 @@ export default function createVerificationDocumentService({
     const retentionCandidates = await VerificationDocument.find({
       storageState: 'Available',
       $or: [
-        { status: 'Pending', uploadedAt: { $lte: retentionCutoff } },
-        { status: { $in: ['Verified', 'Rejected'] }, decidedAt: { $lte: retentionCutoff } },
         { retentionDueAt: { $lte: now } },
+        {
+          retentionDueAt: { $exists: false },
+          $or: [
+            { status: 'Pending', uploadedAt: { $lte: retentionCutoff } },
+            { status: { $in: ['Verified', 'Rejected'] }, decidedAt: { $lte: retentionCutoff } },
+          ],
+        },
       ],
-    }).select('+storageKey').limit(limit).lean().exec();
+    })
+      .sort({ retentionDueAt: 1, uploadedAt: 1, decidedAt: 1, _id: 1 })
+      .select('+storageKey')
+      .limit(limit)
+      .lean()
+      .exec();
 
     let retentionQueued = 0;
     for (const document of retentionCandidates) {
-      const tutor = await TutorProfile.findById(document.tutorId).select('userId').lean().exec();
-      const reportHold = tutor && Report
-        ? await Report.exists({
-          targetType: 'user',
-          targetId: tutor.userId,
-          handlingLevel: { $gte: 2 },
-          status: { $nin: ['Resolved', 'Dismissed'] },
-          isRetentionHoldActive: true,
-        })
-        : false;
-      const authorityHold = DocumentRetentionHold
-        ? await DocumentRetentionHold.exists({ tutorId: document.tutorId, releasedAt: { $exists: false } })
-        : false;
-      if (reportHold || authorityHold) continue;
-
       const enqueue = async (session) => {
+        await StorageCleanupJob.updateOne(
+          { objectKey: document.storageKey },
+          {
+            $setOnInsert: {
+              objectKey: document.storageKey,
+              reason: 'Retention',
+              status: 'Pending',
+              attemptCount: 0,
+              nextAttemptAt: now,
+            },
+          },
+          { upsert: true, ...(session ? { session } : {}) },
+        );
         const changed = await VerificationDocument.updateOne(
           { _id: document._id, storageState: 'Available' },
           { $set: { storageState: 'CleanupPending' } },
           session ? { session } : undefined,
         );
-        if (changed.modifiedCount) {
-          await StorageCleanupJob.updateOne(
-            { objectKey: document.storageKey },
-            {
-              $setOnInsert: {
-                objectKey: document.storageKey,
-                reason: 'Retention',
-                status: 'Pending',
-                attemptCount: 0,
-                nextAttemptAt: now,
-              },
-            },
-            { upsert: true, ...(session ? { session } : {}) },
-          );
-          retentionQueued += 1;
-        }
+        if (changed.modifiedCount) retentionQueued += 1;
       };
-      if (typeof withDatabaseTransaction === 'function') {
-        await withDatabaseTransaction(enqueue);
-      } else {
-        await enqueue(null);
+      if (typeof withDatabaseTransaction !== 'function') {
+        throw new Error('A database transaction is required to queue retention cleanup.');
       }
+      await withDatabaseTransaction(enqueue);
     }
 
     const staleBefore = new Date(now.getTime() - 15 * 60_000);
@@ -416,25 +408,7 @@ export default function createVerificationDocumentService({
       try {
         const document = await VerificationDocument.findOne({ storageKey: job.objectKey })
           .select('tutorId').lean().exec();
-        const tutor = document
-          ? await TutorProfile.findById(document.tutorId).select('userId').lean().exec()
-          : null;
-        const reportHold = tutor && Report
-          ? await Report.exists({
-            targetType: 'user',
-            targetId: tutor.userId,
-            handlingLevel: { $gte: 2 },
-            status: { $nin: ['Resolved', 'Dismissed'] },
-            isRetentionHoldActive: true,
-          })
-          : false;
-        const authorityHold = document && DocumentRetentionHold
-          ? await DocumentRetentionHold.exists({
-            tutorId: document.tutorId,
-            releasedAt: { $exists: false },
-          })
-          : false;
-        if (reportHold || authorityHold) {
+        if (document && await hasActiveRetentionHold(document.tutorId)) {
           await StorageCleanupJob.updateOne(
             { _id: job._id, status: 'Processing', claimToken },
             {
