@@ -1,5 +1,40 @@
 export default function createVerificationDocumentController({ service }) {
   return {
+    async streamOwnDocument(request, response, next) {
+      try {
+        const content = await service.getOwnDocumentContent(
+          request.auth?.userId,
+          request.params.docId,
+        );
+        response.set('Content-Type', content.contentType || 'application/octet-stream');
+        if (Number.isSafeInteger(content.sizeBytes)) {
+          response.set('Content-Length', String(content.sizeBytes));
+        }
+        content.stream.on('error', next);
+        return content.stream.pipe(response);
+      } catch (error) {
+        return next(error);
+      }
+    },
+
+    async streamTutorDocument(request, response, next) {
+      try {
+        const content = await service.getTutorDocumentContent(
+          request.params.id,
+          request.params.docId,
+          request.auth?.userId,
+        );
+        response.set('Content-Type', content.contentType || 'application/octet-stream');
+        if (Number.isSafeInteger(content.sizeBytes)) {
+          response.set('Content-Length', String(content.sizeBytes));
+        }
+        content.stream.on('error', next);
+        return content.stream.pipe(response);
+      } catch (error) {
+        return next(error);
+      }
+    },
+
     async listOwnDocuments(request, response, next) {
       try {
         const documents = await service.listOwnDocuments(request.auth?.userId);

@@ -89,6 +89,7 @@ export const createApp = ({
   parentProfileRoutes,
   tutorProfileRoutes,
   tutorVerificationRoutes,
+  tutorVerificationAdminRoutes,
   scheduledCleanupRoutes,
   authModule,
   adminDashboardOrigin,
@@ -159,6 +160,9 @@ export const createApp = ({
   app.use("/api/v1/tutors", tutorProfileRoutes);
   if (tutorVerificationRoutes) {
     app.use("/api/v1/tutors", tutorVerificationRoutes);
+  }
+  if (tutorVerificationAdminRoutes) {
+    app.use("/api/v1/admin/tutors", tutorVerificationAdminRoutes);
   }
   if (scheduledCleanupRoutes) {
     app.use('/api/v1/internal/scheduled', scheduledCleanupRoutes);
