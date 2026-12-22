@@ -1,9 +1,9 @@
 # TutorLink — Infrastructure and File Storage Contract
 
 **Version:** 0.2  
-**Status:** Supabase proposed for initial development; production approval remains open  
+**Status:** Supabase selected for initial development; production approval remains open
 **Scope:** Phase 1 Backend Infrastructure and File Storage  
-**Storage Provider:** Supabase Storage (proposed)  
+**Storage Provider:** Supabase Storage (development)
 **Backend:** Node.js / Express  
 **Database:** MongoDB / Mongoose
 
@@ -42,7 +42,7 @@ The backend remains responsible for authorization, validation, and document life
 
 ## 3. Provider Decision and Status
 
-Supabase Storage is the proposed provider for initial A3/A4 development. It is not yet a production approval or a guarantee that the team's account can be operated without billing details.
+Supabase Storage is selected for initial A3/A4 development. This does not constitute production approval or guarantee that the team's account can be operated without billing details.
 
 Before relying on it for a deployed demonstration or production environment, verify:
 
