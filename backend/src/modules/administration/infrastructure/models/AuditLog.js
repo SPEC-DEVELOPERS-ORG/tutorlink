@@ -9,6 +9,7 @@ const auditLogSchema = new mongoose.Schema(
       required: true,
     },
     action: { type: String, required: true },
+    reason: { type: String, trim: true, maxlength: 1000 },
     targetType: { type: String, required: true },
     targetId: { type: mongoose.Schema.Types.ObjectId, required: true },
     revisionId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProfileRevision' },

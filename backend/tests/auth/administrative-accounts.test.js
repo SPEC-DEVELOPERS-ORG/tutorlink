@@ -70,6 +70,7 @@ test('status changes reject self-administration and administrator targets', asyn
     actorUserId,
     userId: targetUserId,
     status: 'deactivated',
+    reason: 'Account closure request.',
     expectedUpdatedAt: updatedAt,
   }), { code: 'FORBIDDEN' });
 });
@@ -108,6 +109,7 @@ test('deactivation also revokes active sessions', async () => {
     actorUserId,
     userId: targetUserId,
     status: 'deactivated',
+    reason: 'Account closure request.',
     expectedUpdatedAt: updatedAt,
     session,
   });

@@ -55,7 +55,7 @@ export default function createManageAdministrativeAccounts({
     if (!expectedUpdatedAt || Number.isNaN(new Date(expectedUpdatedAt).getTime())) {
       throw invalid('A valid expected account update time is required.');
     }
-    if (status === 'suspended') {
+    if (status === 'suspended' || status === 'deactivated') {
       if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
         throw invalid('A reason of 1 to 1000 characters is required for this status change.');
       }

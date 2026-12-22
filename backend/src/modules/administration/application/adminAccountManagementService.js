@@ -98,6 +98,7 @@ export default function createAdminAccountManagementService({
       await AuditLog.create([{
         actorUserId,
         action: `ACCOUNT_STATUS_CHANGED:${status}`,
+        reason: typeof reason === 'string' ? reason.trim() : undefined,
         targetType: 'User',
         targetId: userId,
         outcome: 'Allowed',

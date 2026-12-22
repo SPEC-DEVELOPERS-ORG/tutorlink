@@ -123,6 +123,7 @@ test('status changes call Auth and audit within the same transaction', async () 
   assert.equal(calls.accountChanges[0].session.id, 'transaction-1');
   assert.equal(calls.audits[0].options.session.id, 'transaction-1');
   assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_STATUS_CHANGED:suspended');
+  assert.equal(calls.audits[0].documents[0].reason, 'Repeated safety violations.');
 });
 
 test('admin routes require administrator authorization', async (context) => {
