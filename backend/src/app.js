@@ -8,6 +8,14 @@ export const handleAppError = (err, req, res, next) => {
     return next(err);
   }
 
+  if (err?.name === "VerificationDocumentError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+      ...(err.errors ? { errors: err.errors } : {}),
+    });
+  }
   if (err?.name === "ParentProfileError") {
     return res.status(err.statusCode ?? 500).json({
       success: false,
@@ -80,6 +88,7 @@ export const createApp = ({
   readinessState,
   parentProfileRoutes,
   tutorProfileRoutes,
+  tutorVerificationRoutes,
   authModule,
   adminDashboardOrigin,
   trustProxyHops = 0,
@@ -147,6 +156,9 @@ export const createApp = ({
 
   app.use("/api/v1/parents", parentProfileRoutes);
   app.use("/api/v1/tutors", tutorProfileRoutes);
+  if (tutorVerificationRoutes) {
+    app.use("/api/v1/tutors", tutorVerificationRoutes);
+  }
 
   // Handle unknown routes
   app.use((req, res) => {
