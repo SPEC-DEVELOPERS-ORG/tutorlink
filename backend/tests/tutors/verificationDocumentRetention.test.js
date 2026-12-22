@@ -13,8 +13,10 @@ function query(value) {
   };
 }
 
-function createService({ document, reportHold = false, authorityHold = false } = {}) {
+function createService({ document, reportHold = false, authorityHold = false, retentionCandidates = [] } = {}) {
   const audit = [];
+  const cleanupJobs = [];
+  const documentUpdates = [];
   let downloads = 0;
   const service = createVerificationDocumentService({
     TutorProfile: {
@@ -24,11 +26,20 @@ function createService({ document, reportHold = false, authorityHold = false } =
     VerificationDocument: {
       findOne: () => query(document),
       findById: () => query(document),
-      updateOne: async () => ({ modifiedCount: 1 }),
+      updateOne: async (filter, update) => { documentUpdates.push(update); return { modifiedCount: 1 }; },
       updateMany: async () => ({ modifiedCount: 1 }),
-      find: () => ({ select() { return this; }, limit() { return this; }, lean() { return this; }, exec: async () => [] }),
+      find: (filter) => ({
+        select() { return this; },
+        limit() { return this; },
+        lean() { return this; },
+        exec: async () => filter.storageState === 'Uploading' ? [] : retentionCandidates,
+      }),
     },
-    StorageCleanupJob: { countDocuments: async () => 0 },
+    StorageCleanupJob: {
+      updateOne: async (filter, update) => { cleanupJobs.push(update); return { modifiedCount: 1 }; },
+      findOneAndUpdate: () => ({ exec: async () => null }),
+      countDocuments: async () => 0,
+    },
     DocumentRetentionHold: { exists: async () => authorityHold },
     Report: { exists: async () => reportHold },
     AuditLog: { create: async (entry) => { audit.push(entry); } },
@@ -40,7 +51,7 @@ function createService({ document, reportHold = false, authorityHold = false } =
     },
     maxUploadBytes: 10_485_760,
   });
-  return { service, audit, downloads: () => downloads };
+  return { service, audit, cleanupJobs, documentUpdates, downloads: () => downloads };
 }
 
 test('retention hooks schedule review, replacement, and tutor closure deletion 30 days later', async () => {
@@ -89,4 +100,21 @@ test('administrator document reads are audit logged', async () => {
   assert.equal(audit.length, 1);
   assert.equal(audit[0].outcome, 'Allowed');
   assert.equal(audit[0].targetId, 'doc-id');
+});
+
+test('cleanup queues due retention only when no report or authority hold is active', async () => {
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageKey: 'private/key',
+    status: 'Pending', storageState: 'Available', uploadedAt: oldDate,
+  };
+  const held = createService({ retentionCandidates: [document], authorityHold: true });
+  const heldResult = await held.service.runCleanupBatch({ now: new Date('2026-06-01T00:00:00.000Z') });
+  assert.equal(heldResult.retentionQueued, 0);
+  assert.equal(held.documentUpdates.length, 0);
+
+  const due = createService({ retentionCandidates: [document] });
+  const dueResult = await due.service.runCleanupBatch({ now: new Date('2026-06-01T00:00:00.000Z') });
+  assert.equal(dueResult.retentionQueued, 1);
+  assert.equal(due.documentUpdates[0].$set.storageState, 'CleanupPending');
+  assert.equal(due.cleanupJobs[0].$setOnInsert.reason, 'Retention');
 });
