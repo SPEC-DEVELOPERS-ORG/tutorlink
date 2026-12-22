@@ -51,6 +51,7 @@ const app = createApp({
   parentProfileRoutes: parentProfileModule.routes,
   tutorProfileRoutes: tutorProfileModule.routes,
   tutorVerificationRoutes: tutorVerificationModule.routes,
+  scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });

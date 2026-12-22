@@ -108,6 +108,53 @@ export default function createVerificationDocumentService({
     }
   }
 
+  async function runCleanupBatch({ now = new Date(), limit = 25 } = {}) {
+    const staleBefore = new Date(now.getTime() - 15 * 60_000);
+    const stale = await VerificationDocument.find({
+      storageState: 'Uploading',
+      createdAt: { $lte: staleBefore },
+    }).select('+storageKey').limit(limit).lean().exec();
+
+    for (const document of stale) {
+      await VerificationDocument.updateOne(
+        { _id: document._id, storageState: 'Uploading' },
+        { $set: { storageState: 'CleanupPending' } },
+      );
+      await StorageCleanupJob.updateOne({ objectKey: document.storageKey }, {
+        $setOnInsert: { objectKey: document.storageKey, reason: 'UploadFailure', status: 'Pending', attemptCount: 0, nextAttemptAt: now },
+      }, { upsert: true });
+    }
+
+    let processed = 0;
+    while (processed < limit) {
+      const job = await StorageCleanupJob.findOneAndUpdate(
+        { status: 'Pending', nextAttemptAt: { $lte: now } },
+        { $set: { status: 'Processing', lastAttemptAt: now } },
+        { new: true, sort: { nextAttemptAt: 1 } },
+      ).exec();
+      if (!job) break;
+      try {
+        await storage.delete({ objectKey: job.objectKey });
+        await VerificationDocument.updateOne(
+          { storageKey: job.objectKey },
+          { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
+        );
+        await StorageCleanupJob.updateOne({ _id: job._id }, { $set: { status: 'Completed' } });
+      } catch {
+        const attemptCount = job.attemptCount + 1;
+        const terminal = attemptCount >= 8;
+        const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
+        await StorageCleanupJob.updateOne({ _id: job._id }, {
+          $set: { status: terminal ? 'NeedsReview' : 'Pending', attemptCount,
+            nextAttemptAt: new Date(now.getTime() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED' },
+        });
+        if (terminal) console.error('Document storage cleanup requires operator review.');
+      }
+      processed += 1;
+    }
+    return { reconciled: stale.length, processed };
+  }
+
   async function uploadOwnDocument(userId, { file, documentType }) {
     if (!isConfigured()) throw storageUnavailable();
     const tutor = await getTutor(userId);
@@ -145,5 +192,5 @@ export default function createVerificationDocumentService({
     }
   }
 
-  return { isConfigured, listOwnDocuments, uploadOwnDocument };
+  return { isConfigured, listOwnDocuments, uploadOwnDocument, runCleanupBatch };
 }
