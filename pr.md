@@ -29,7 +29,7 @@
 
 ## Verification
 
-- `npm test` — 239 passed, 0 failed.
+- `npm test` — 242 passed, 0 failed.
 - `node --check` passed for the server, tutor verification service, and B3 profile service.
 
 ## Integration notes

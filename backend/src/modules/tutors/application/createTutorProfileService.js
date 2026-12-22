@@ -123,7 +123,8 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         const fields = revision.revisionType === 'InitialSubmission'
           ? proposedFields
           : Object.fromEntries(Object.entries(proposedFields).filter(([field, value]) =>
-            JSON.stringify(value) !== JSON.stringify(revision.baseProfile?.[field]),
+            materialFields.includes(field)
+              && JSON.stringify(value) !== JSON.stringify(revision.baseProfile?.[field]),
           ));
         for (const [field, value] of Object.entries(fields)) profile[field] = value;
         if (revision.proposedProfile.fullName !== undefined && JSON.stringify(revision.proposedProfile.fullName) !== JSON.stringify(revision.baseProfile?.fullName)) user.fullName = revision.proposedProfile.fullName;

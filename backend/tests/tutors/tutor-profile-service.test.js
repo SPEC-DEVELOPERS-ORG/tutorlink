@@ -245,6 +245,23 @@ test('material approval preserves a minor edit made after submission', async () 
   assert.equal(approved.profile.publishedProfile.rates.amount, 200);
 });
 
+test('material approval never restores a stale minor field copied into a revision', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
+  await context.service.update(context.userId, { institution: 'First Proposed University' });
+  await context.service.update(context.userId, {
+    category: 'UniversityGraduate',
+    rates: { amount: 150, pricingUnit: 'hour', currency: 'ETB' },
+  });
+  const submitted = await context.service.submit(context.userId);
+  await context.service.update(context.userId, { rates: { amount: 200, pricingUnit: 'hour', currency: 'ETB' } });
+
+  const approved = await decide(context, 'approve', undefined, submitted.revision);
+
+  assert.equal(approved.profile.category, 'UniversityGraduate');
+  assert.equal(approved.profile.rates.amount, 200);
+  assert.equal(approved.profile.publishedProfile.rates.amount, 200);
+});
+
 test('an approved profile cannot be submitted again without a material revision', async () => {
   const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid }, save: async () => {} } });
   await assert.rejects(context.service.submit(context.userId), { code: 'INVALID_PROFILE_STATE' });
