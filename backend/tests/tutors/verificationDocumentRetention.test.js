@@ -13,10 +13,17 @@ function query(value) {
   };
 }
 
-function createService({ document, reportHold = false, authorityHold = false, retentionCandidates = [] } = {}) {
+function createService({
+  document,
+  reportHold = false,
+  authorityHold = false,
+  retentionCandidates = [],
+  failCleanupEnqueue = false,
+} = {}) {
   const audit = [];
   const cleanupJobs = [];
   const documentUpdates = [];
+  let retentionFilter;
   let downloads = 0;
   const service = createVerificationDocumentService({
     TutorProfile: {
@@ -28,21 +35,30 @@ function createService({ document, reportHold = false, authorityHold = false, re
       findById: () => query(document),
       updateOne: async (filter, update) => { documentUpdates.push(update); return { modifiedCount: 1 }; },
       updateMany: async () => ({ modifiedCount: 1 }),
-      find: (filter) => ({
-        select() { return this; },
-        limit() { return this; },
-        lean() { return this; },
-        exec: async () => filter.storageState === 'Uploading' ? [] : retentionCandidates,
-      }),
+      find: (filter) => {
+        if (filter.storageState === 'Available') retentionFilter = filter;
+        return {
+          select() { return this; },
+          sort() { return this; },
+          limit() { return this; },
+          lean() { return this; },
+          exec: async () => filter.storageState === 'Uploading' ? [] : retentionCandidates,
+        };
+      },
     },
     StorageCleanupJob: {
-      updateOne: async (filter, update) => { cleanupJobs.push(update); return { modifiedCount: 1 }; },
+      updateOne: async (filter, update) => {
+        if (failCleanupEnqueue && update.$setOnInsert?.reason === 'Retention') throw new Error('queue unavailable');
+        cleanupJobs.push(update);
+        return { modifiedCount: 1 };
+      },
       findOneAndUpdate: () => ({ exec: async () => null }),
       countDocuments: async () => 0,
     },
     DocumentRetentionHold: { exists: async () => authorityHold },
     Report: { exists: async () => reportHold },
     AuditLog: { create: async (entry) => { audit.push(entry); } },
+    withDatabaseTransaction: async (callback) => callback({}),
     storage: {
       download: async () => {
         downloads += 1;
@@ -51,7 +67,14 @@ function createService({ document, reportHold = false, authorityHold = false, re
     },
     maxUploadBytes: 10_485_760,
   });
-  return { service, audit, cleanupJobs, documentUpdates, downloads: () => downloads };
+  return {
+    service,
+    audit,
+    cleanupJobs,
+    documentUpdates,
+    downloads: () => downloads,
+    retentionFilter: () => retentionFilter,
+  };
 }
 
 test('retention hooks schedule review, replacement, and tutor closure deletion 30 days later', async () => {
@@ -102,19 +125,38 @@ test('administrator document reads are audit logged', async () => {
   assert.equal(audit[0].targetId, 'doc-id');
 });
 
-test('cleanup queues due retention only when no report or authority hold is active', async () => {
+test('cleanup queues due retention documents and leaves hold enforcement to the cleanup worker', async () => {
   const document = {
     _id: 'doc-id', tutorId: tutor._id, storageKey: 'private/key',
     status: 'Pending', storageState: 'Available', uploadedAt: oldDate,
   };
   const held = createService({ retentionCandidates: [document], authorityHold: true });
   const heldResult = await held.service.runCleanupBatch({ now: new Date('2026-06-01T00:00:00.000Z') });
-  assert.equal(heldResult.retentionQueued, 0);
-  assert.equal(held.documentUpdates.length, 0);
+  assert.equal(heldResult.retentionQueued, 1);
+  assert.equal(held.documentUpdates[0].$set.storageState, 'CleanupPending');
 
   const due = createService({ retentionCandidates: [document] });
   const dueResult = await due.service.runCleanupBatch({ now: new Date('2026-06-01T00:00:00.000Z') });
   assert.equal(dueResult.retentionQueued, 1);
   assert.equal(due.documentUpdates[0].$set.storageState, 'CleanupPending');
   assert.equal(due.cleanupJobs[0].$setOnInsert.reason, 'Retention');
+});
+
+test('retention fallback timestamps apply only when retentionDueAt is absent', async () => {
+  const { service, retentionFilter } = createService();
+  await service.runCleanupBatch({ now: new Date('2026-06-01T00:00:00.000Z') });
+  const filter = retentionFilter();
+  assert.deepEqual(filter.$or[0], { retentionDueAt: { $lte: new Date('2026-06-01T00:00:00.000Z') } });
+  assert.deepEqual(filter.$or[1].retentionDueAt, { $exists: false });
+  assert.equal(filter.$or[1].$or[0].uploadedAt.$lte.toISOString(), '2026-05-02T00:00:00.000Z');
+});
+
+test('retention enqueue failure leaves document available for a later batch', async () => {
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageKey: 'private/key',
+    status: 'Pending', storageState: 'Available', uploadedAt: oldDate,
+  };
+  const context = createService({ retentionCandidates: [document], failCleanupEnqueue: true });
+  await assert.rejects(context.service.runCleanupBatch({ now: new Date('2026-06-01T00:00:00.000Z') }), /queue unavailable/);
+  assert.equal(context.documentUpdates.length, 0);
 });
