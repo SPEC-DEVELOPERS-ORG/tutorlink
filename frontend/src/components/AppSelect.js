@@ -12,6 +12,7 @@ export function AppSelect({ label, value, options, placeholder = 'Select an opti
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityValue={{ text: value || placeholder }}
         onPress={() => setOpen(true)}
         style={[styles.trigger, error && styles.triggerError]}
       >

@@ -38,7 +38,7 @@ export function ChangePasswordScreen({ navigation }) {
   };
 
   return (
-    <ScreenContainer>
+    <ScreenContainer topSafeArea>
       <Card>
         {feedback.text ? (
           <View
