@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
@@ -18,12 +18,19 @@ export default function ChangePasswordPage() {
   const [apiError, setApiError] = useState('');
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
+  const [refreshingProfile, setRefreshingProfile] = useState(false);
+  const navigationTimer = useRef(null);
+
+  useEffect(() => () => {
+    if (navigationTimer.current) window.clearTimeout(navigationTimer.current);
+  }, []);
 
   function validate() {
     const nextErrors = {};
     if (!currentPassword) nextErrors.currentPassword = 'Current password is required.';
     if (!newPassword) nextErrors.newPassword = 'New password is required.';
-    if (newPassword && newPassword.length > 128) {
+    if (newPassword && Array.from(newPassword).length > 128) {
       nextErrors.newPassword = 'Password must contain no more than 128 characters.';
     }
     if (newPassword && newPassword === currentPassword) {
@@ -45,16 +52,46 @@ export default function ChangePasswordPage() {
     setSubmitting(true);
     try {
       await changeAdministratorPassword(currentPassword, newPassword);
-      await refreshAdministrator();
+      setPasswordChanged(true);
       setSuccess('Password changed successfully.');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      window.setTimeout(() => navigate(ADMIN_ROUTES.OVERVIEW, { replace: true }), 600);
+      setRefreshingProfile(true);
+      try {
+        await refreshAdministrator();
+        setRefreshingProfile(false);
+        navigationTimer.current = window.setTimeout(
+          () => navigate(ADMIN_ROUTES.OVERVIEW, { replace: true }),
+          600,
+        );
+      } catch (refreshError) {
+        setRefreshingProfile(false);
+        setApiError(
+          refreshError.message ||
+          'Password changed, but administrator profile refresh failed. Retry the profile refresh.',
+        );
+      }
     } catch (error) {
       setApiError(error.message || 'Unable to change password.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function retryProfileRefresh() {
+    setApiError('');
+    setRefreshingProfile(true);
+    try {
+      await refreshAdministrator();
+      setRefreshingProfile(false);
+      navigate(ADMIN_ROUTES.OVERVIEW, { replace: true });
+    } catch (refreshError) {
+      setRefreshingProfile(false);
+      setApiError(
+        refreshError.message ||
+        'Password changed, but administrator profile refresh failed.',
+      );
     }
   }
 
@@ -67,6 +104,21 @@ export default function ChangePasswordPage() {
       <section className="account-card">
         {apiError ? <div className="login-alert" role="alert">{apiError}</div> : null}
         {success ? <div className="account-success" role="status">{success}</div> : null}
+        {passwordChanged && refreshingProfile ? (
+          <div className="account-success" role="status">
+            Password changed. Refreshing administrator profile...
+          </div>
+        ) : null}
+        {passwordChanged ? (
+          <Button
+            type="button"
+            variant="secondary"
+            loading={refreshingProfile}
+            onClick={retryProfileRefresh}
+          >
+            Retry profile refresh
+          </Button>
+        ) : null}
         <form className="account-form" onSubmit={handleSubmit} noValidate>
           <FormField
             label="Current password"
