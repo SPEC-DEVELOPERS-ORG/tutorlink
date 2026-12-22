@@ -9,7 +9,7 @@ import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
 
 export function ChangePasswordScreen({ navigation }) {
-  const { changePassword, logout, mustChangePassword } = useAuth();
+  const { changePassword, logout, mustChangePassword, user } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -17,11 +17,25 @@ export function ChangePasswordScreen({ navigation }) {
   const [feedback, setFeedback] = useState({ tone: '', text: '' });
   const [loading, setLoading] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const resetDate =
+    user?.passwordResetAt ||
+    user?.temporaryPasswordIssuedAt ||
+    user?.resetAt ||
+    null;
 
   const handleSignOut = async () => {
     setSigningOut(true);
+    setFeedback({ tone: '', text: '' });
     try {
-      await logout();
+      const result = await logout();
+      if (!result.localDeleted || !result.serverLogoutSucceeded) {
+        setFeedback({
+          tone: 'error',
+          text: !result.serverLogoutSucceeded
+            ? 'Signed out locally, but server session revocation failed. Check your connection and try again.'
+            : 'Server sign-out succeeded, but local credential cleanup failed.',
+        });
+      }
     } finally {
       setSigningOut(false);
     }
@@ -50,6 +64,11 @@ export function ChangePasswordScreen({ navigation }) {
   return (
     <ScreenContainer topSafeArea>
       <Card>
+        {resetDate ? (
+          <Text style={styles.resetNotice}>
+            Administrator password reset date: {String(resetDate)}
+          </Text>
+        ) : null}
         {feedback.text ? (
           <View
             style={[
@@ -123,4 +142,8 @@ export function ChangePasswordScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   banner: { padding: 12, borderRadius: 8 },
+  resetNotice: {
+    color: tokens.colors.textSecondary,
+    fontSize: 13,
+  },
 });
