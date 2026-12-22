@@ -5,6 +5,7 @@ import createVerificationDocumentService from './application/verificationDocumen
 import createVerificationDocumentController from './presentation/verificationDocumentController.js';
 import createVerificationDocumentRoutes from './presentation/verificationDocumentRoutes.js';
 import createSupabaseStorageAdapter from './infrastructure/storage/createSupabaseStorageAdapter.js';
+import createScheduledDocumentCleanupRoutes from './presentation/scheduledDocumentCleanupRoutes.js';
 
 export default function createTutorVerificationModule({
   authenticate,
@@ -38,6 +39,10 @@ export default function createTutorVerificationModule({
     authorizeRoles,
     maxUploadBytes: config?.storage?.maxUploadBytes,
   });
+  const scheduledCleanupRoutes = createScheduledDocumentCleanupRoutes({
+    service,
+    secret: config?.scheduler?.secret,
+  });
 
-  return { routes, service, controller, storage: storageAdapter };
+  return { routes, scheduledCleanupRoutes, service, controller, storage: storageAdapter };
 }

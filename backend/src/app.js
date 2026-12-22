@@ -89,6 +89,7 @@ export const createApp = ({
   parentProfileRoutes,
   tutorProfileRoutes,
   tutorVerificationRoutes,
+  scheduledCleanupRoutes,
   authModule,
   adminDashboardOrigin,
   trustProxyHops = 0,
@@ -158,6 +159,9 @@ export const createApp = ({
   app.use("/api/v1/tutors", tutorProfileRoutes);
   if (tutorVerificationRoutes) {
     app.use("/api/v1/tutors", tutorVerificationRoutes);
+  }
+  if (scheduledCleanupRoutes) {
+    app.use('/api/v1/internal/scheduled', scheduledCleanupRoutes);
   }
 
   // Handle unknown routes

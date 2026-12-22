@@ -1,4 +1,5 @@
 import VerificationDocumentError from '../domain/VerificationDocumentError.js';
+import { randomUUID } from 'node:crypto';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
 
 function toDocumentDto(document) {
@@ -82,13 +83,8 @@ export default function createVerificationDocumentService({
       await StorageCleanupJob.updateOne(
         { objectKey },
         {
-          $setOnInsert: {
-            objectKey,
-            reason: 'UploadFailure',
-            status: 'Pending',
-            attemptCount: 0,
-            nextAttemptAt: new Date(),
-          },
+          $set: { status: 'Pending', nextAttemptAt: new Date(), claimToken: null, claimExpiresAt: null },
+          $setOnInsert: { objectKey, reason: 'UploadFailure', attemptCount: 0 },
         },
         { upsert: true, session },
       );
@@ -106,6 +102,73 @@ export default function createVerificationDocumentService({
         // The Uploading reservation remains the durable reconciliation anchor.
       }
     }
+  }
+
+  async function runCleanupBatch({ now = new Date(), limit = 25 } = {}) {
+    const staleBefore = new Date(now.getTime() - 15 * 60_000);
+    const stale = await VerificationDocument.find({
+      storageState: 'Uploading',
+      createdAt: { $lte: staleBefore },
+    }).select('+storageKey').limit(limit).lean().exec();
+
+    for (const document of stale) {
+      if (typeof withDatabaseTransaction === 'function') {
+        await withDatabaseTransaction(async (session) => {
+          const changed = await VerificationDocument.updateOne(
+            { _id: document._id, storageState: 'Uploading' },
+            { $set: { storageState: 'CleanupPending' } }, { session },
+          );
+          if (changed.modifiedCount) await StorageCleanupJob.updateOne({ objectKey: document.storageKey }, {
+            $setOnInsert: { objectKey: document.storageKey, reason: 'UploadFailure', status: 'Pending', attemptCount: 0, nextAttemptAt: now },
+          }, { upsert: true, session });
+        });
+      } else {
+        await StorageCleanupJob.updateOne({ objectKey: document.storageKey }, {
+          $setOnInsert: { objectKey: document.storageKey, reason: 'UploadFailure', status: 'Pending', attemptCount: 0, nextAttemptAt: now },
+        }, { upsert: true });
+        await VerificationDocument.updateOne(
+          { _id: document._id, storageState: 'Uploading' },
+          { $set: { storageState: 'CleanupPending' } },
+        );
+      }
+    }
+
+    let processed = 0;
+    while (processed < limit) {
+      const claimTime = new Date();
+      const claimToken = randomUUID();
+      const claimExpiresAt = new Date(claimTime.getTime() + 5 * 60_000);
+      const job = await StorageCleanupJob.findOneAndUpdate(
+        { $or: [
+          { status: 'Pending', nextAttemptAt: { $lte: claimTime } },
+          { status: 'Processing', claimExpiresAt: { $lte: claimTime } },
+        ] },
+        { $set: { status: 'Processing', lastAttemptAt: claimTime, claimToken, claimExpiresAt } },
+        { new: true, sort: { nextAttemptAt: 1 } },
+      ).exec();
+      if (!job) break;
+      try {
+        await storage.delete({ objectKey: job.objectKey });
+        await VerificationDocument.updateOne(
+          { storageKey: job.objectKey },
+          { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
+        );
+        await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken },
+          { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } });
+      } catch {
+        const attemptCount = job.attemptCount + 1;
+        const terminal = attemptCount >= 8;
+        const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
+        await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken }, {
+          $set: { status: terminal ? 'NeedsReview' : 'Pending', attemptCount,
+            nextAttemptAt: new Date(Date.now() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED', claimToken: null, claimExpiresAt: null },
+        });
+        if (terminal) console.error('Document storage cleanup requires operator review.');
+      }
+      processed += 1;
+    }
+    const needsReview = await StorageCleanupJob.countDocuments({ status: 'NeedsReview' });
+    return { reconciled: stale.length, processed, needsReview };
   }
 
   async function uploadOwnDocument(userId, { file, documentType }) {
@@ -135,9 +198,15 @@ export default function createVerificationDocumentService({
         buffer: file.buffer,
         contentType: fileMetadata.contentType,
       });
+      const completed = await VerificationDocument.updateOne(
+        { _id: document._id, storageState: 'Uploading' },
+        { $set: { storageState: 'Available', uploadedAt: new Date() } },
+      );
+      if (!completed.modifiedCount) {
+        throw new Error('Upload reservation was claimed for cleanup.');
+      }
       document.storageState = 'Available';
       document.uploadedAt = new Date();
-      await document.save();
       return toDocumentDto(document);
     } catch {
       await compensateUpload(document);
@@ -145,5 +214,5 @@ export default function createVerificationDocumentService({
     }
   }
 
-  return { isConfigured, listOwnDocuments, uploadOwnDocument };
+  return { isConfigured, listOwnDocuments, uploadOwnDocument, runCleanupBatch };
 }
