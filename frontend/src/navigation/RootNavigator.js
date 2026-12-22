@@ -9,12 +9,50 @@ import { ParentNavigator } from './ParentNavigator';
 import { TutorNavigator } from './TutorNavigator';
 
 export function RootNavigator() {
-  const { isAuthenticated, isRestoring, user, mustChangePassword, logout } = useAuth();
+  const {
+    isAuthenticated,
+    isRestoring,
+    restoreError,
+    logoutFeedback,
+    clearLogoutFeedback,
+    refreshUser,
+    user,
+    mustChangePassword,
+    logout,
+  } = useAuth();
 
   if (isRestoring) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
         <LoadingState message="Restoring your TutorLink session..." />
+      </View>
+    );
+  }
+
+  if (!isAuthenticated && restoreError) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 16 }}>
+        <Text style={{ textAlign: 'center', color: '#B91C1C', fontWeight: '700' }}>
+          Unable to restore your TutorLink session.
+        </Text>
+        <Text style={{ textAlign: 'center', color: '#475569' }}>
+          {restoreError?.message || 'Check your connection and try again.'}
+        </Text>
+        <AppButton title="Retry" onPress={() => void refreshUser(false)} />
+      </View>
+    );
+  }
+
+  if (!isAuthenticated && logoutFeedback) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 16 }}>
+        <Text style={{ textAlign: 'center', color: '#B91C1C', fontWeight: '700' }}>
+          {logoutFeedback}
+        </Text>
+        <AppButton
+          title="Continue to Sign In"
+          onPress={clearLogoutFeedback}
+        />
       </View>
     );
   }
