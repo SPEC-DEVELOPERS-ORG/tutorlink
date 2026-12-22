@@ -109,6 +109,34 @@ export default function createVerificationDocumentService({
     });
   }
 
+  async function hasActiveRetentionHold(tutorId) {
+    const tutor = await TutorProfile.findById(tutorId).select('userId').lean().exec();
+    const reportHold = tutor && Report
+      ? await Report.exists({
+        targetType: 'user',
+        targetId: tutor.userId,
+        handlingLevel: { $gte: 2 },
+        status: { $nin: ['Resolved', 'Dismissed'] },
+        isRetentionHoldActive: true,
+      })
+      : false;
+    const authorityHold = DocumentRetentionHold
+      ? await DocumentRetentionHold.exists({ tutorId, releasedAt: { $exists: false } })
+      : false;
+    return Boolean(reportHold || authorityHold);
+  }
+
+  function documentRetentionDeadline(document) {
+    if (document.retentionDueAt) return document.retentionDueAt;
+    if (document.status === 'Pending' && document.uploadedAt) {
+      return new Date(document.uploadedAt.getTime() + documentRetentionMs);
+    }
+    if (['Verified', 'Rejected'].includes(document.status) && document.decidedAt) {
+      return new Date(document.decidedAt.getTime() + documentRetentionMs);
+    }
+    return null;
+  }
+
   async function getOwnDocumentContent(userId, documentId) {
     const tutor = await getTutor(userId);
     const document = await VerificationDocument.findOne({
@@ -117,7 +145,19 @@ export default function createVerificationDocumentService({
       storageState: 'Available',
     }).select('+storageKey').lean().exec();
     if (!document) {
-      await recordDeniedDocumentRead(userId, 'TutorProfile', tutor._id, 'NotFoundOrNotOwned');
+      const candidate = await VerificationDocument.findById(documentId)
+        .select('documentType').lean().exec();
+      await recordDeniedDocumentRead(
+        userId,
+        candidate ? 'VerificationDocument' : 'TutorProfile',
+        candidate?._id ?? tutor._id,
+        'NotFoundOrNotOwned',
+      );
+      throw notFound();
+    }
+    const retentionDueAt = documentRetentionDeadline(document);
+    if (retentionDueAt && retentionDueAt <= new Date() && !await hasActiveRetentionHold(tutor._id)) {
+      await recordDeniedDocumentRead(userId, 'VerificationDocument', document._id, 'RetentionExpired');
       throw notFound();
     }
     return readContent(document, userId);
@@ -131,6 +171,11 @@ export default function createVerificationDocumentService({
     }).select('+storageKey').lean().exec();
     if (!document) {
       await recordDeniedDocumentRead(actorUserId, 'TutorProfile', tutorId, 'NotFoundOrNotOwned');
+      throw notFound();
+    }
+    const retentionDueAt = documentRetentionDeadline(document);
+    if (retentionDueAt && retentionDueAt <= new Date() && !await hasActiveRetentionHold(tutorId)) {
+      await recordDeniedDocumentRead(actorUserId, 'VerificationDocument', document._id, 'RetentionExpired');
       throw notFound();
     }
     return readContent(document, actorUserId, { administrator: true });
