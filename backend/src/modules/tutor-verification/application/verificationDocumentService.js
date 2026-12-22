@@ -83,13 +83,8 @@ export default function createVerificationDocumentService({
       await StorageCleanupJob.updateOne(
         { objectKey },
         {
-          $setOnInsert: {
-            objectKey,
-            reason: 'UploadFailure',
-            status: 'Pending',
-            attemptCount: 0,
-            nextAttemptAt: new Date(),
-          },
+          $set: { status: 'Pending', nextAttemptAt: new Date(), claimToken: null, claimExpiresAt: null },
+          $setOnInsert: { objectKey, reason: 'UploadFailure', attemptCount: 0 },
         },
         { upsert: true, session },
       );
@@ -140,14 +135,15 @@ export default function createVerificationDocumentService({
 
     let processed = 0;
     while (processed < limit) {
+      const claimTime = new Date();
       const claimToken = randomUUID();
-      const claimExpiresAt = new Date(now.getTime() + 5 * 60_000);
+      const claimExpiresAt = new Date(claimTime.getTime() + 5 * 60_000);
       const job = await StorageCleanupJob.findOneAndUpdate(
         { $or: [
-          { status: 'Pending', nextAttemptAt: { $lte: now } },
-          { status: 'Processing', claimExpiresAt: { $lte: now } },
+          { status: 'Pending', nextAttemptAt: { $lte: claimTime } },
+          { status: 'Processing', claimExpiresAt: { $lte: claimTime } },
         ] },
-        { $set: { status: 'Processing', lastAttemptAt: now, claimToken, claimExpiresAt } },
+        { $set: { status: 'Processing', lastAttemptAt: claimTime, claimToken, claimExpiresAt } },
         { new: true, sort: { nextAttemptAt: 1 } },
       ).exec();
       if (!job) break;
@@ -165,13 +161,14 @@ export default function createVerificationDocumentService({
         const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
         await StorageCleanupJob.updateOne({ _id: job._id, status: 'Processing', claimToken }, {
           $set: { status: terminal ? 'NeedsReview' : 'Pending', attemptCount,
-            nextAttemptAt: new Date(now.getTime() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED', claimToken: null, claimExpiresAt: null },
+            nextAttemptAt: new Date(Date.now() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED', claimToken: null, claimExpiresAt: null },
         });
         if (terminal) console.error('Document storage cleanup requires operator review.');
       }
       processed += 1;
     }
-    return { reconciled: stale.length, processed };
+    const needsReview = await StorageCleanupJob.countDocuments({ status: 'NeedsReview' });
+    return { reconciled: stale.length, processed, needsReview };
   }
 
   async function uploadOwnDocument(userId, { file, documentType }) {
