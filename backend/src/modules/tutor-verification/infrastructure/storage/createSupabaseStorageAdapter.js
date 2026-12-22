@@ -1,7 +1,15 @@
 import { createClient } from '@supabase/supabase-js';
 
 export default function createSupabaseStorageAdapter({ url, serviceRoleKey, bucketName }) {
-  const isConfigured = Boolean(url && serviceRoleKey && bucketName);
+  let validUrl = false;
+  try {
+    const parsed = new URL(url);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+    validUrl = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && loopback);
+  } catch {
+    validUrl = false;
+  }
+  const isConfigured = Boolean(validUrl && serviceRoleKey && bucketName);
   const client = isConfigured
     ? createClient(url, serviceRoleKey, {
         auth: { autoRefreshToken: false, persistSession: false },

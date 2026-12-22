@@ -2586,6 +2586,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | GET /tutors/me/review-status | Tutor | Own profile only. |
 | POST /tutors/me/picture | Tutor | Own profile. File type and size limits apply (Section 8.6). |
 | POST, GET /tutors/me/documents; PUT, DELETE /tutors/me/documents/:docId | Tutor | Own documents only; a document that belongs to another tutor returns 404. File type and size limits apply (Section 8.6). Responses carry metadata and status, never a storage reference. |
+| GET /tutors/me/documents/:docId/content | Tutor | Ownership required; only documents in an eligible storage state may be streamed. |
 | Tutor discovery and reference data | Tutor discovery and reference data | Tutor discovery and reference data |
 | GET /tutors | Any user | Login required. Returns only approved profiles of tutors whose accounts are active. |
 | GET /tutors/:id | Any user | Login required. Approved tutors with active accounts only. Shows service neighborhoods, never addresses or contact details. |
