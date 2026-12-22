@@ -19,6 +19,6 @@ export function assertTutorDocumentReviewService(service) {
  * applyApprovedDocumentChanges(tutorId, changes, { session }) -> void
  *
  * Implementations must verify ownership, never return storage keys, and use the
- * supplied MongoDB session for metadata writes. R2 cleanup runs after commit.
+ * supplied MongoDB session for metadata writes. Object cleanup runs after commit.
  */
 export const tutorDocumentReviewServiceOperations = Object.freeze(requiredOperations);

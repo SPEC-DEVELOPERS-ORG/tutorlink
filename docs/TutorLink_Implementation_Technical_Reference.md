@@ -372,7 +372,7 @@ External infrastructure comprises:
 
 - Backend Hosting Service: Execution and hosting of the Node.js and Express.js application.
 
-Development providers are Cloudflare Pages, Render, MongoDB Atlas, and Cloudflare R2 (Section 9.14); production providers remain to be selected.
+Development providers are Cloudflare Pages, Render, MongoDB Atlas, and Supabase Storage (Section 9.14); production providers remain to be selected.
 
 Payments are arranged directly between parents and tutors; no payment gateway is used in the MVP.
 
@@ -616,7 +616,7 @@ Use cases receive trusted caller identity from the authenticated principal, vali
 
 ### 4.5 Persistence and External Services
 
-MongoDB Atlas and Mongoose are accessed only through Infrastructure. Store supporting documents in private object storage, not MongoDB; persist only required metadata and opaque storage references. The application uses a storage contract, while the infrastructure adapter implements the selected provider. Development uses Cloudflare R2; the production provider remains a deployment decision (Part IX).
+MongoDB Atlas and Mongoose are accessed only through Infrastructure. Store supporting documents in private object storage, not MongoDB; persist only required metadata and opaque storage references. The application uses a storage contract, while the infrastructure adapter implements the selected provider. Development uses private Supabase Storage; the production provider remains a deployment decision (Part IX).
 
 MVP notifications are in-app only. Implement notification persistence through the owning module; do not introduce SMS, email or push-provider integrations into the MVP. Other external integrations should receive an abstraction only when an approved requirement needs them.
 
@@ -1930,7 +1930,7 @@ Keep environment-specific settings and secrets in the hosting providers’ secre
 
 ### 9.6 File and Document Storage
 
-Store uploaded tutor documents and supported files in private cloud object storage; MongoDB stores metadata and object references only. Development uses Cloudflare R2. The production provider must support private buckets and short-lived, object-scoped presigned access or backend-authorized streaming. Never store uploads on the Render filesystem, which is ephemeral.
+Store uploaded tutor documents and supported files in private cloud object storage; MongoDB stores metadata and object references only. Development uses private Supabase Storage. The production provider must support private buckets and short-lived, object-scoped signed access or backend-authorized streaming. Never store uploads on the Render filesystem, which is ephemeral.
 
 ### 9.7 Logging and Monitoring
 
@@ -1974,7 +1974,7 @@ The following providers are selected for Development, Testing, and academic demo
 
 Use HTTPS for all client-to-API traffic. Configure the backend CORS allowlist for the deployed dashboard origin; mobile requests are not governed by browser CORS.
 
-MongoDB Atlas stores application records. Cloudflare R2 stores all uploaded files; the Render filesystem is ephemeral and must not be used for uploads. Keep R2 buckets private and issue short-lived, single-object presigned URLs only after backend authorization, or stream files through the backend.
+MongoDB Atlas stores application records. Supabase Storage stores development uploads; the Render filesystem is ephemeral and must not be used for uploads. Keep the Supabase bucket private and issue short-lived, single-object signed URLs only after backend authorization, or stream files through the backend. The production provider remains open.
 
 Cloudflare Cron Triggers invoke a Cloudflare Worker, which calls a protected backend maintenance endpoint every 15 minutes. The Worker contains no business logic. Protect the endpoint with a replaceable secret stored in Cloudflare and Render; reject user/admin tokens and log rejected calls. Give requests enough time for a Render cold start, retry failures with backoff, and process bounded batches. Missed runs defer work; atomic backend conditions prevent early transitions and duplicate notifications/audit entries. The same trigger may invoke all three independently idempotent maintenance tasks.
 
@@ -2276,7 +2276,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Business model | Free for parents and tutors in the MVP. No commissions, premium features, or payments are implemented, and TutorLink acts only as an intermediary (Section 1.3). |
 | Core MVP workflow | Tutor submits a profile and documents; an administrator approves the profile; a parent searches, filters, and sends a request; the tutor accepts or declines; contact details are shared only while the arrangement is active; completion is confirmed by both parties (or automatically after 7 days); the parent may then rate and review the tutor. |
 | Architecture | A modular monolith following Clean Architecture, with a React Native (Expo) mobile app, a separate React administrator dashboard, and a REST API (/api/v1) (Parts II to IV). |
-| Technology | MERN stack: MongoDB Atlas with Mongoose, Express, React, and Node.js. Development providers: Cloudflare Pages, Render, MongoDB Atlas, Cloudflare R2, and Cloudflare Cron Triggers (Sections 3.14 and 9.14). |
+| Technology | MERN stack: MongoDB Atlas with Mongoose, Express, React, and Node.js. Development providers: Cloudflare Pages, Render, MongoDB Atlas, Supabase Storage, and Cloudflare Cron Triggers (Sections 3.14 and 9.14). |
 | Key safeguards | Administrator approval before a profile is public; per-endpoint role-based authorization (Section 8.18); contact and address access tied to request status (Section 8.19); document retention rules (Section 8.17); sensitive-data audit logging (Section 8.20). |
 | MVP success criteria | Defined in Section 1.10. |
 
@@ -2651,7 +2651,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Administrator Dashboard Hosting | Cloudflare | Cloudflare Pages |
 | Backend Hosting | Render | Render Web Service |
 | Database | MongoDB | MongoDB Atlas Free Cluster (M0) |
-| File Storage | Cloudflare | Cloudflare R2 |
+| File Storage | Supabase | Supabase Storage (private development bucket; production provider open) |
 | Scheduled Execution | Cloudflare | Cron Triggers (Cloudflare Workers) |
 
 ### Source table 23

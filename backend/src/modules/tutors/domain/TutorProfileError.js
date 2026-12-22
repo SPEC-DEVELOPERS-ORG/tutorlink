@@ -4,6 +4,6 @@ export default class TutorProfileError extends Error {
     this.name = 'TutorProfileError';
     this.code = code;
     this.statusCode = statusCode;
-    this.errors = errors;
+    if (errors) this.errors = errors;
   }
 }

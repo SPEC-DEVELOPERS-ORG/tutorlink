@@ -9,7 +9,7 @@ B3 owns profile creation and submission, profile revisions, administrator profil
 
 A3/A4 owns document upload, metadata, secure access, replacement, retention, deletion, and object-storage cleanup.
 
-B3 calls document functionality through an application-service interface. It does not access Cloudflare R2 or read/write the document collection directly.
+B3 calls document functionality through an application-service interface. It does not access the storage provider directly or read/write the document collection directly. Supabase-specific operations remain inside the A3/A4 infrastructure adapter.
 
 ## 2. Tutor Name
 
@@ -32,7 +32,7 @@ Use a separate `ProfileRevision` collection. Each revision stores:
 - Status, submission and review timestamps, reviewer, and decision details.
 - Append-only `revisionEvents`.
 
-`TutorProfile.currentRevisionId` references the active draft or submitted revision. `publishedProfile` remains the approved profile snapshot.
+`TutorProfile.currentRevisionId` references the active `Draft`, `Submitted`, or `CorrectionRequested` revision. `publishedProfile` remains the approved profile snapshot. While the pointer targets a `CorrectionRequested` revision, the tutor edits and resubmits that same revision; a new revision must not be created until the current revision reaches a terminal status (`Approved` or `Rejected`).
 
 Revision statuses are:
 
@@ -56,19 +56,23 @@ A correction request returns the same revision to an editable state. Resubmissio
 
 Document changes reference `VerificationDocument._id`. B3 stores document IDs and requested add, replace, or remove operations in the revision. B3 does not store storage keys or other private storage references in client-facing data.
 
+- Add: `{ operation: "add", documentId }` for an uploaded document to add.
+- Remove: `{ operation: "remove", documentId }` for the currently approved document to remove after approval.
+- Replace: `{ operation: "replace", documentId, replacementDocumentId }` for the approved document and its uploaded replacement.
+
 A document upload creates metadata but does not publish or verify the document. A replacement or removal does not affect the currently approved document until the associated profile revision is approved.
 
-The document module exposes application-service operations to:
+The document module exposes application-service operations equivalent to:
 
-- Retrieve controlled document metadata for a tutor.
-- Validate document IDs, ownership, and eligibility for proposed changes.
-- Apply approved metadata changes using the supplied MongoDB session.
+- `getTutorDocuments(tutorId, { session })` — retrieve controlled metadata for submission validation.
+- `validatePendingDocumentChanges(tutorId, changes, { session })` — validate IDs, ownership, and eligibility.
+- `applyApprovedDocumentChanges(tutorId, changes, { session })` — apply metadata changes in the approval transaction.
 
 Method names may follow the existing A3/A4 conventions; the ownership checks, inputs, outputs, and session support must remain equivalent.
 
 A submitted credential-related revision requiring re-verification sets `credentialStatus` to `Pending` as part of the profile review workflow. Upload alone does not set credentials to Verified. Profile approval and credential verification remain separate decisions.
 
-R2 is outside MongoDB transactions. The document module performs storage cleanup after metadata commits, using its reliable retry or outbox mechanism.
+Object-storage operations are outside MongoDB transactions. The document module performs storage cleanup after metadata commits, using its reliable retry or outbox mechanism. Supabase-specific behavior is owned by the A3/A4 infrastructure adapter and must not leak into B3.
 
 ## 6. Approval Transactions and Concurrency
 

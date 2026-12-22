@@ -5,8 +5,6 @@ export default function createTutorRoutes({ controller, authenticate, authorizeR
   const admin = Router();
   tutor.use(authenticate());
   tutor.use(authorizeRoles('tutor'));
-  tutor.get('/me', controller.getMine);
-  tutor.post('/me', controller.create);
   tutor.patch('/me', controller.update);
   tutor.post('/me/submit', controller.submit);
   tutor.get('/me/review-status', controller.reviewStatus);
