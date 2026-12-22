@@ -1,10 +1,10 @@
 # TutorLink — Infrastructure and File Storage Contract
 
-**Version:** 0.2  
+**Version:** 0.2
 **Status:** Supabase selected for initial development; production approval remains open
-**Scope:** Phase 1 Backend Infrastructure and File Storage  
+**Scope:** Phase 1 Backend Infrastructure and File Storage
 **Storage Provider:** Supabase Storage (development)
-**Backend:** Node.js / Express  
+**Backend:** Node.js / Express
 **Database:** MongoDB / Mongoose
 
 ## 1. Purpose
@@ -26,7 +26,7 @@ TutorLink Backend API
    v
 Document Management Module (A3/A4)
    |
-   +----------------------+ 
+   +----------------------+
    |                      |
    v                      v
 MongoDB               Storage Interface
@@ -168,7 +168,7 @@ Document uploads are handled by A3/A4:
 
 The allowed formats are PDF, JPEG, and PNG. Validate file signatures, detected MIME type, extension consistency, and non-empty content. The maximum size is **10 MiB (10,485,760 bytes) per file**, configured as `DOCUMENT_MAX_UPLOAD_BYTES`; the backend must reject a missing or invalid limit rather than silently use a default.
 
-The tutor's category is read from the owned tutor profile, never trusted from the multipart request. At least one document matching that category is required before a profile submission:
+The tutor's category is read from server-stored profile data, never trusted from the multipart request. When the profile has an editable `InitialSubmission` or `MaterialUpdate` revision (`Draft` or `CorrectionRequested`), use that revision's proposed category; otherwise use the stored tutor-profile category. At least one document matching the category that will be submitted is required before a profile submission:
 
 | Tutor category | Accepted document types |
 |---|---|
@@ -185,7 +185,7 @@ Create a document with `POST /api/v1/tutors/me/documents` using `multipart/form-
 - `file`: one PDF, JPEG, or PNG file.
 - `documentType`: one of the category-allowed values in Section 7.2.
 
-The tutor must be authenticated and have an existing tutor profile. The server reads category from that profile; clients cannot submit or override category. A successful upload returns HTTP 201 with the standard success envelope and `data.document` containing only `id`, `documentType`, verification `status` (`Pending`), detected `contentType`, `sizeBytes`, and `createdAt`. It never includes the original filename, storage key, storage state, bucket, or URL.
+The tutor must be authenticated and have an existing tutor profile. The server reads category from the current editable profile revision when one exists, otherwise from the stored tutor profile; clients cannot submit or override category. A successful upload returns HTTP 201 with the standard success envelope and `data.document` containing only `id`, `documentType`, verification `status` (`Pending`), detected `contentType`, `sizeBytes`, and `createdAt`. It never includes the original filename, storage key, storage state, bucket, or URL.
 
 Use the standard error envelope with these status/code pairs: 400 `VALIDATION_FAILED` for missing or malformed fields; 400 `DOCUMENT_TYPE_NOT_ALLOWED` for a category mismatch; 401 authentication required; 403 tutor role required; 404 `PROFILE_NOT_FOUND`; 413 `UPLOAD_TOO_LARGE`; 415 `UNSUPPORTED_FILE_TYPE`; 503 `STORAGE_UNAVAILABLE` for provider outages. The existing document list/replacement routes use the same `file` and `documentType` fields for replacement.
 

@@ -1,6 +1,6 @@
 # B3 and A3/A4 Profile Revision Integration Contract
 
-**Status:** Shared implementation contract  
+**Status:** Shared implementation contract
 **Owners:** Bilisomsa (B3), Anwar (A3/A4)
 
 ## 1. Ownership

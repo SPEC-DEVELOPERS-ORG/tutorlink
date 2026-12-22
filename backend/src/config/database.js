@@ -2,6 +2,9 @@ import mongoose from "mongoose";
 import config from "./env.js";
 import ParentProfile from "../modules/parents/infrastructure/models/ParentProfile.js";
 import TutorProfile from "../modules/tutors/infrastructure/models/TutorProfile.js";
+import ProfileRevision from "../modules/tutors/infrastructure/models/ProfileRevision.js";
+import VerificationDocument from "../modules/tutor-verification/infrastructure/models/VerificationDocument.js";
+import StorageCleanupJob from "../modules/tutor-verification/infrastructure/models/StorageCleanupJob.js";
 
 export const isDatabaseConnected = () => {
   return mongoose.connection.readyState === 1;
@@ -35,6 +38,9 @@ export const connectDatabase = async () => {
     await Promise.all([
       ParentProfile.createIndexes(),
       TutorProfile.createIndexes(),
+      ProfileRevision.createIndexes(),
+      VerificationDocument.createIndexes(),
+      StorageCleanupJob.createIndexes(),
     ]);
 
     console.log("MongoDB connected successfully.");

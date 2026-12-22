@@ -1,5 +1,5 @@
 export default class TutorProfileError extends Error {
-  constructor({ code, message, statusCode, errors }) {
+  constructor({ code, message, statusCode = 400, errors }) {
     super(message);
     this.name = 'TutorProfileError';
     this.code = code;

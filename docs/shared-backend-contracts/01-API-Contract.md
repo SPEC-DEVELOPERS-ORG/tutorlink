@@ -245,12 +245,24 @@ The parent profile is associated with the existing authenticated User account. C
 | ------ | ------------ | ------------------------------------------ |
 | GET    | `/tutors/me` | Retrieve the authenticated tutor's profile |
 | POST   | `/tutors/me` | Create the authenticated tutor's profile   |
+| PATCH  | `/tutors/me` | Update the authenticated tutor's profile   |
+| POST   | `/tutors/me/submit` | Submit an editable profile revision for review |
+| GET    | `/tutors/me/review-status` | Retrieve profile, credential, and active revision review statuses |
+| GET    | `/admin/tutors/pending` | Retrieve initial submissions and submitted material revisions |
+| PATCH  | `/admin/tutors/:id/approval` | Approve, reject, or request corrections for a submission |
+| PATCH  | `/admin/tutors/:id/revision` | Decide a submitted material revision |
 
 **Ownership:** Tutor profile module.
 
 Tutor profile creation and ordinary profile editing must respect the profile approval workflow.
 
-The exact division between ordinary profile editing and approval-controlled changes must follow the agreed profile workflow contract.
+The profile workflow and its material-change rules are defined in `B3_A3_A4_Profile_Revision_Integration_Contract.md`.
+
+Both administrator decision endpoints require `decision` and `submissionEventId` in the JSON body. The event ID identifies the exact `SUBMITTED` or `RESUBMITTED` event shown with the pending item; a revision ID alone does not protect against a tutor resubmitting the same revision while an administrator has an older copy open. A stale event ID is rejected with HTTP 409 and the administrator must reload the pending item.
+
+`GET /admin/tutors/pending` includes `submissionEventId` for each pending item. `GET /tutors/me/review-status` keeps `approvalStatus` and `credentialStatus` separate and may include the current revision's `id`, `revisionNumber`, `status`, `submittedAt`, `reviewedAt`, and `decisionReason`.
+
+For `PATCH /tutors/me`, omitting `documentChanges` preserves any queued document changes on an editable revision. Sending `"documentChanges": []` explicitly clears them.
 
 ---
 

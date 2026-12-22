@@ -11,6 +11,8 @@ const auditLogSchema = new mongoose.Schema(
     action: { type: String, required: true },
     targetType: { type: String, required: true },
     targetId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    revisionId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProfileRevision' },
+    revisionEventId: { type: mongoose.Schema.Types.ObjectId },
     outcome: { type: String, required: true },
     correlationId: { type: String, required: true },
   },
@@ -55,6 +57,10 @@ auditLogSchema.index(
 auditLogSchema.index(
   { actorUserId: 1, createdAt: 1 },
   { name: 'idx_audit_logs_actor_created_at' },
+);
+auditLogSchema.index(
+  { revisionId: 1, createdAt: 1 },
+  { name: 'idx_audit_logs_revision_created_at' },
 );
 
 configureSerialization(auditLogSchema);

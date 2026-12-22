@@ -1,6 +1,9 @@
 import TutorProfile from '../tutors/infrastructure/models/TutorProfile.js';
+import ProfileRevision from '../tutors/infrastructure/models/ProfileRevision.js';
 import VerificationDocument from './infrastructure/models/VerificationDocument.js';
 import StorageCleanupJob from './infrastructure/models/StorageCleanupJob.js';
+import Report from '../administration/infrastructure/models/Report.js';
+import Review from '../reviews/infrastructure/models/Review.js';
 import createVerificationDocumentService from './application/verificationDocumentService.js';
 import createVerificationDocumentController from './presentation/verificationDocumentController.js';
 import createVerificationDocumentRoutes from './presentation/verificationDocumentRoutes.js';
@@ -25,8 +28,11 @@ export default function createTutorVerificationModule({
   const storageAdapter = storage ?? createSupabaseStorageAdapter(config?.storage ?? {});
   const service = createVerificationDocumentService({
     TutorProfile: models.TutorProfile ?? TutorProfile,
+    ProfileRevision: models.ProfileRevision ?? ProfileRevision,
     VerificationDocument: models.VerificationDocument ?? VerificationDocument,
     StorageCleanupJob: models.StorageCleanupJob ?? StorageCleanupJob,
+    Report: models.Report ?? Report,
+    Review: models.Review ?? Review,
     storage: storageAdapter,
     maxUploadBytes: config?.storage?.maxUploadBytes,
     withDatabaseTransaction,
