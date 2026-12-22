@@ -52,39 +52,45 @@ async function refreshViaAdminApi() {
       signal: controller.signal,
     });
     const body = await readJson(response);
-    if (!response.ok) throw new Error(body?.message || 'Unable to refresh the session.');
+    if (!response.ok) {
+      throw new Error(body?.message || 'Unable to refresh the session.');
+    }
     const data = body?.data ?? {};
     if (data.accessToken) dashboardSession.setAccessToken(data.accessToken);
     if (data.csrfToken) dashboardSession.setCsrfToken(data.csrfToken);
     return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function attemptRequest(path, options, accessToken, csrfToken) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(`${ENV.API_BASE_URL}${path}`, {
+      ...options,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'x-client-type': 'dashboard',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+        ...options.headers,
+      },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 export async function apiRequest(path, options = {}) {
-  const attemptRequest = async (accessToken, csrfToken) => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
-    try {
-      return await fetch(`${ENV.API_BASE_URL}${path}`, {
-        ...options,
-        credentials: 'include',
-        headers: {
-          Accept: 'application/json',
-          'x-client-type': 'dashboard',
-          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-          ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
-          ...options.headers,
-        },
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timeout);
-    }
-  };
-
   try {
     let response = await attemptRequest(
+      path,
+      options,
       dashboardSession.getAccessToken(),
       dashboardSession.getCsrfToken(),
     );
@@ -100,6 +106,8 @@ export async function apiRequest(path, options = {}) {
         const refreshed = await refreshViaAdminApi();
         if (refreshed?.accessToken) {
           response = await attemptRequest(
+            path,
+            options,
             refreshed.accessToken,
             refreshed.csrfToken,
           );
@@ -109,6 +117,7 @@ export async function apiRequest(path, options = {}) {
         // Preserve the original 401 response if refresh cannot be completed.
       }
     }
+
     if (!response.ok) {
       const error = new Error(body?.message || 'Unable to complete the request.');
       error.status = response.status;
@@ -132,7 +141,5 @@ export async function apiRequest(path, options = {}) {
       throw networkError;
     }
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
 }
