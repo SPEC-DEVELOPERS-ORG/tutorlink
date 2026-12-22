@@ -5,6 +5,8 @@ jest.mock('../src/services/authStorage', () => ({
     setAccessToken: jest.fn(async () => true),
     setRefreshToken: jest.fn(async () => true),
     clearSession: jest.fn(async () => true),
+    getSessionGeneration: jest.fn(() => 1),
+    isSessionGeneration: jest.fn(() => true),
   },
 }));
 

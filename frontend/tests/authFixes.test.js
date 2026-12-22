@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { ChipSelector } from '../src/components/ChipSelector';
+import { AppSelect } from '../src/components/AppSelect';
 import { validateChangePassword, validateRegisterAcknowledgments } from '../src/utils/validators';
 
 describe('H2 authentication fixes', () => {
@@ -39,6 +40,18 @@ describe('H2 authentication fixes', () => {
     })).toMatchObject({
       conductAccepted: expect.any(String),
       ageConfirmed: expect.any(String),
+    });
+
+    test('AppSelect announces the selected label', () => {
+      render(
+        <AppSelect
+          label="Jimma Neighborhood"
+          value="Jiren"
+          options={['Jiren', 'Ginjo Guduru']}
+          onChange={jest.fn()}
+        />,
+      );
+      expect(screen.getByRole('button', { name: 'Jimma Neighborhood' })).toBeTruthy();
     });
   });
 });
