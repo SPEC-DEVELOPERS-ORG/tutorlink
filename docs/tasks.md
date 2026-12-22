@@ -147,13 +147,13 @@ Do not create folders that the project does not need. The mobile application and
 
 ### Research questions
 
-- [ ] Are tutor categories, supporting-document types, and category-to-document-type mapping agreed before implementation?
-- [ ] Is the numeric maximum upload size per file agreed before upload validation is finalized?
+- [x] Tutor categories, supporting-document types, and category-to-document mapping are defined in the shared storage contract.
+- [x] The per-file upload maximum is set to 10 MiB in the shared storage contract.
 - [ ] Are the required fields and material-change rules for tutor profiles agreed?
 - [ ] Are profile approval and credential verification implemented as separate states and operations?
 - [ ] Are all request and arrangement status transitions defined and enforceable?
 - [ ] Are the rules for access to phone numbers and the exact service address defined for every status?
-- [ ] Are document-retention, deletion, and hold rules understood before implementing file storage?
+- [x] Document retention, deletion, and hold rules are defined in the implementation technical reference and shared storage contract.
 - [ ] Are the administrative review and child-safety report escalation processes understood?
 - [ ] Are the API contracts agreed before the mobile application and admin dashboard depend on them?
 - [ ] Are the limitations of the selected free development and demonstration hosting plans understood?
@@ -222,7 +222,7 @@ The administrator journey includes secure login to the web dashboard, reviewing 
 - [ ] **P0** Define how the backend accesses Supabase Storage for development through a provider-independent storage abstraction; keep production provider approval open.
 - [ ] **P0** Ensure frontend applications never connect directly to MongoDB Atlas or private object storage.
 - [ ] **P0** Define authentication and role-based authorization boundaries for Parent/Guardian, Tutor, and Administrator.
-- [ ] **P0** Define private-file access through backend authorization and short-lived, object-specific signed URLs or backend streaming after authorization.
+- [x] **P0** Define private-file access as backend-authorized streaming; do not expose signed URLs or storage keys.
 - [ ] **P0** Define the cross-origin policy so the backend accepts browser requests only from the configured administrator-dashboard origin.
 - [ ] **P1** Define scheduled-process architecture for automatic completion, service-address clearing, and document deletion.
 - [ ] **P1** Document security and privacy boundaries for phone numbers, service addresses, supporting documents, and audit records.
@@ -549,12 +549,12 @@ The project has two separate frontend applications. The mobile application serve
 
 Use this phase for the external services and scheduled operations included in the MVP. Real-time chat and external message delivery are not part of the MVP.
 
-- [ ] **P0** Identify and document Supabase Storage development integration requirements; keep production provider approval open.
+- [x] **P0** Document Supabase Storage development integration requirements; production provider approval remains open.
 - [ ] **P0** Implement a provider-independent backend storage interface.
 - [ ] **P0** Configure private Supabase Storage for tutor supporting documents in development.
 - [ ] **P0** Store file metadata and storage references in MongoDB.
 - [ ] **P0** Ensure uploaded files are not stored on the Render local filesystem.
-- [ ] **P0** Authorize every document read through the backend before issuing a short-lived, single-object signed URL or streaming the file.
+- [ ] **P0** Authorize every document read through the backend and stream the file without exposing a signed URL or storage key.
 - [ ] **P0** Ensure the Supabase Storage development bucket is private and not publicly accessible.
 - [ ] **P0** Implement in-app notifications through the backend notification module.
 - [ ] **P0** Define notification events for new requests, acceptance/decline, cancellation, completion confirmation, rejected completion, automatic completion, and review availability.

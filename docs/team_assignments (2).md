@@ -143,8 +143,8 @@ Implement tutor profile operations and the business rules governing profile appr
 - Profile approval and credential verification remain separate processes.
 - Only approved profiles are eligible for tutor discovery.
 
-**Status:** Not started  
-**Evidence:** Task link, PR, commit, tests, or documentation.
+**Status:** Completed (B3 implementation)  
+**Evidence:** Tutor profile creation, revision review, document-service integration, and backend tests (224 passing) on `feature/b3-be-tutor-profile-management`. B4 discovery must filter on `approvalStatus: Approved` and use `publishedProfile`.
 
 ### Task 4 — Tutor Search, Filtering, Sorting, and Ranking
 
@@ -370,7 +370,7 @@ Implement API operations for parent and tutor account information and profile ma
 
 **Priority:** P0  
 **Phase / milestone:** Phase 6 — Backend / Core Services  
-**Depends on:** Backend foundation, the agreed Supabase Storage development setup, and decisions on upload size and document types
+**Depends on:** Backend foundation and the A3/A4 decisions in `docs/shared-backend-contracts/04-Infrastructure-and-File-Storage-Contract.md`
 
 **Collaborates with:** Bilisomsa
 
@@ -393,7 +393,7 @@ Implement private supporting-document upload integration using Supabase Storage 
 - Files are stored privately in Supabase Storage for development.
 - Document metadata is stored correctly.
 - Supabase service-role credentials are not exposed to either frontend.
-- The numeric size limit and category-to-document-type mapping are agreed before upload validation is finalized.
+- Upload validation enforces the 10 MiB per-file limit and the agreed category-to-document-type mapping in the shared storage contract.
 
 **Status:** Not started  
 **Evidence:** Task link, PR, commit, tests, or documentation.
@@ -413,7 +413,7 @@ Implement controlled access and lifecycle management for supporting documents.
 **Scope**
 
 - Implement backend authorization before document access.
-- Implement short-lived signed URLs or the agreed secure document-delivery method.
+- Stream authorized document content through the backend; never expose signed URLs or storage keys.
 - Implement document deletion according to retention rules.
 - Enforce administrative document-review permissions.
 - Coordinate audit requirements for sensitive document access.
@@ -421,7 +421,7 @@ Implement controlled access and lifecycle management for supporting documents.
 **Acceptance / verification criteria**
 
 - Only authorized users can access documents.
-- Expired or unauthorized document access is rejected.
+- Unauthorized or deleted-document content access is rejected.
 - Document deletion follows the agreed retention rules.
 - The frontend cannot access the Supabase Storage bucket directly.
 - Sensitive document access follows audit requirements.
