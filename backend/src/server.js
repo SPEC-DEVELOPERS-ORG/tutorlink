@@ -3,11 +3,13 @@ import config from "./config/env.js";
 import createAuthModule from "./modules/auth/index.js";
 import createParentProfileModule from "./modules/parents/index.js";
 import createTutorProfileModule from "./modules/tutors/index.js";
+import createTutorVerificationModule from "./modules/tutor-verification/index.js";
 
 import {
   connectDatabase,
   disconnectDatabase,
   isDatabaseConnected,
+  withDatabaseTransaction,
 } from "./config/database.js";
 
 import { createServerLifecycle } from "./serverLifecycle.js";
@@ -36,12 +38,19 @@ const tutorProfileModule = createTutorProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
 });
+const tutorVerificationModule = createTutorVerificationModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  config,
+  withDatabaseTransaction,
+});
 const app = createApp({
   isDatabaseConnected,
   readinessState,
   authModule,
   parentProfileRoutes: parentProfileModule.routes,
   tutorProfileRoutes: tutorProfileModule.routes,
+  tutorVerificationRoutes: tutorVerificationModule.routes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });
