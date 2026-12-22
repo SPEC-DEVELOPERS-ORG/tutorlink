@@ -6,7 +6,7 @@ jest.mock('../src/services/authStorage', () => ({
   },
 }));
 
-import { apiRequest } from '../src/services/apiClient';
+import { apiRequest, setMobileUnauthorizedHandler } from '../src/services/apiClient';
 import { authStorage } from '../src/services/authStorage';
 
 describe('mobile API client', () => {
@@ -20,7 +20,6 @@ describe('mobile API client', () => {
 
   test('calls unauthorized handling for the originating session', async () => {
     const unauthorizedHandler = jest.fn();
-    const { setMobileUnauthorizedHandler } = await import('../src/services/apiClient');
     setMobileUnauthorizedHandler(unauthorizedHandler);
 
     global.fetch = jest.fn(async () => ({
