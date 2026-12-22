@@ -12,6 +12,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [administrator, setAdministrator] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [restoreError, setRestoreError] = useState('');
 
   const clearSession = useCallback(() => {
     dashboardSession.clear();
@@ -29,14 +30,46 @@ export function AuthProvider({ children }) {
       throw new Error('This account is not authorized to access the administrator dashboard.');
     }
 
-    const currentUser = await getCurrentAdministrator();
-    if (currentUser?.role !== 'admin') {
-      clearSession();
-      throw new Error('This account is not authorized to access the administrator dashboard.');
+    const loginUser = credentials.user ?? credentials;
+    const mustChangePassword = Boolean(
+      loginUser?.mustChangePassword ?? credentials.mustChangePassword,
+    );
+
+    if (mustChangePassword) {
+      setAdministrator({
+        ...loginUser,
+        mustChangePassword: true,
+      });
+      setRestoreError('');
+      return {
+        ...loginUser,
+        mustChangePassword: true,
+      };
     }
 
-    setAdministrator(currentUser);
-    return currentUser;
+    try {
+      const currentUser = await getCurrentAdministrator();
+      if (currentUser?.role !== 'admin') {
+        clearSession();
+        throw new Error('This account is not authorized to access the administrator dashboard.');
+      }
+      setAdministrator(currentUser);
+      setRestoreError('');
+      return currentUser;
+    } catch (error) {
+      if (error?.code === 'PASSWORD_CHANGE_REQUIRED') {
+        setAdministrator({
+          ...loginUser,
+          mustChangePassword: true,
+        });
+        setRestoreError('');
+        return {
+          ...loginUser,
+          mustChangePassword: true,
+        };
+      }
+      throw error;
+    }
   }, [clearSession]);
 
   const refreshAdministrator = useCallback(async () => {
@@ -52,8 +85,10 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       await logoutAdministrator();
+      return { serverLogoutSucceeded: true, localDeleted: true };
     } catch {
       dashboardSession.clear();
+      return { serverLogoutSucceeded: false, localDeleted: true };
     } finally {
       setAdministrator(null);
     }
@@ -73,6 +108,14 @@ export function AuthProvider({ children }) {
         if (currentUser?.role !== 'admin') throw new Error('FORBIDDEN');
         if (active) setAdministrator(currentUser);
       } catch (error) {
+        if (error?.code === 'PASSWORD_CHANGE_REQUIRED') {
+          setAdministrator((current) => ({
+            ...(current || {}),
+            mustChangePassword: true,
+          }));
+          setRestoreError('');
+          return;
+        }
         if (error.status === 401) {
           try {
             await refreshAdministratorSession();
@@ -83,7 +126,11 @@ export function AuthProvider({ children }) {
             if (active) clearSession();
           }
         } else {
-          if (active) clearSession();
+          if (active) {
+            setRestoreError(error.message || 'Unable to restore the administrator session.');
+            setLoading(false);
+            return;
+          }
         }
       } finally {
         if (active) setLoading(false);
@@ -99,11 +146,12 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => ({
     administrator,
     loading,
+    restoreError,
     isAuthenticated: Boolean(administrator),
     login,
     logout,
     refreshAdministrator,
-  }), [administrator, loading, login, logout, refreshAdministrator]);
+  }), [administrator, loading, restoreError, login, logout, refreshAdministrator]);
 
   return (
     <AuthContext.Provider value={value}>
