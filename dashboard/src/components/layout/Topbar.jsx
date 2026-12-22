@@ -8,14 +8,27 @@ import { ADMIN_ROUTES } from '../../config/constants';
 export default function Topbar({ onMenu }) {
   const { administrator, logout } = useAuth();
   const navigate = useNavigate();
+  const [logoutError, setLogoutError] = React.useState('');
 
   async function handleLogout() {
-    await logout();
+    setLogoutError('');
+    const result = await logout();
+    if (!result.serverLogoutSucceeded) {
+      setLogoutError(
+        'Server session revocation was not confirmed. Retry logout or sign in again.',
+      );
+      return;
+    }
     navigate(ADMIN_ROUTES.LOGIN, { replace: true });
   }
 
   return (
     <header className="topbar">
+      {logoutError ? (
+        <div className="topbar-logout-error" role="alert">
+          {logoutError}
+        </div>
+      ) : null}
       <button
         type="button"
         className="topbar-menu"

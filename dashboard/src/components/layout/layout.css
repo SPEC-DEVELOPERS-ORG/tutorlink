@@ -28,6 +28,7 @@
 .topbar-user button { border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; padding: 0; text-align: left; font-size: var(--text-xs); }
 .topbar-profile-link { color: var(--color-text-secondary); font-size: var(--text-xs); }
 .topbar-chevron { border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.topbar-logout-error { position: absolute; top: 52px; right: var(--space-4); max-width: 360px; border: 1px solid var(--color-error-border); border-radius: var(--radius-md); background: var(--color-error-bg); color: var(--color-error); padding: var(--space-2) var(--space-3); font-size: var(--text-xs); }
 .admin-content { padding: var(--space-6); }
 .sidebar-backdrop { display: none; }
 
