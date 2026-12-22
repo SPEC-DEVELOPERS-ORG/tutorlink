@@ -23,27 +23,27 @@ function LoginRoute() {
             ? ADMIN_ROUTES.CHANGE_PASSWORD
             : ADMIN_ROUTES.OVERVIEW
         }
-        if (restoreError || location.state?.restoreError) {
-          return (
-            <main className="login-page">
-              <section className="login-card" role="alert">
-                <h1>Session restoration failed</h1>
-                <p className="login-subtitle">
-                  {restoreError || location.state?.restoreError}
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => refreshAdministrator?.()}
-                >
-                  Retry
-                </button>
-              </section>
-            </main>
-          );
-        }
         replace
       />
+    );
+  }
+  if (restoreError || location.state?.restoreError) {
+    return (
+      <main className="login-page">
+        <section className="login-card" role="alert">
+          <h1>Session restoration failed</h1>
+          <p className="login-subtitle">
+            {restoreError || location.state?.restoreError}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => refreshAdministrator?.()}
+          >
+            Retry
+          </button>
+        </section>
+      </main>
     );
   }
   return <AdminLoginPage />;
