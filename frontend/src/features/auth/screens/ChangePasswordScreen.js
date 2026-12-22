@@ -76,21 +76,33 @@ export function ChangePasswordScreen({ navigation }) {
           isPassword
           value={currentPassword}
           error={errors.currentPassword}
-          onChangeText={setCurrentPassword}
+          onChangeText={(value) => {
+            setCurrentPassword(value);
+            setErrors((prev) => ({ ...prev, currentPassword: undefined }));
+            setFeedback({ tone: '', text: '' });
+          }}
         />
         <AppInput
           label="New Password"
           isPassword
           value={newPassword}
           error={errors.newPassword}
-          onChangeText={setNewPassword}
+          onChangeText={(value) => {
+            setNewPassword(value);
+            setErrors((prev) => ({ ...prev, newPassword: undefined, confirmPassword: undefined }));
+            setFeedback({ tone: '', text: '' });
+          }}
         />
         <AppInput
           label="Confirm New Password"
           isPassword
           value={confirmPassword}
           error={errors.confirmPassword}
-          onChangeText={setConfirmPassword}
+          onChangeText={(value) => {
+            setConfirmPassword(value);
+            setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+            setFeedback({ tone: '', text: '' });
+          }}
         />
 
         <AppButton title="Update Password" loading={loading} onPress={() => void handleSave()} />

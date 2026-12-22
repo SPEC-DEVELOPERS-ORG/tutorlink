@@ -56,7 +56,11 @@ export function LoginScreen({ navigation }) {
           keyboardType="phone-pad"
           value={phoneNumber}
           error={errors.phoneNumber}
-          onChangeText={setPhoneNumber}
+          onChangeText={(value) => {
+            setPhoneNumber(value);
+            setErrors((prev) => ({ ...prev, phoneNumber: undefined }));
+            setSubmitError('');
+          }}
         />
 
         <AppInput
@@ -65,7 +69,11 @@ export function LoginScreen({ navigation }) {
           isPassword
           value={password}
           error={errors.password}
-          onChangeText={setPassword}
+          onChangeText={(value) => {
+            setPassword(value);
+            setErrors((prev) => ({ ...prev, password: undefined }));
+            setSubmitError('');
+          }}
         />
 
         <AppButton title="Sign In" loading={loading} onPress={() => void handleLogin()} />
