@@ -22,7 +22,6 @@ const verificationDocumentSchema = new mongoose.Schema(
     },
     uploadedAt: Date,
     retentionDueAt: Date,
-    replacementDecidedAt: Date,
     deletedAt: Date,
     status: {
       type: String,

@@ -54,6 +54,7 @@ export default function createTutorVerificationModule({
     controller,
     authenticate,
     authorizeRoles,
+    AuditLog: models.AuditLog ?? AuditLog,
   });
 
   return { routes, adminRoutes, scheduledCleanupRoutes, service, controller, storage: storageAdapter };

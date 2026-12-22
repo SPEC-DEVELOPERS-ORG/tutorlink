@@ -10,6 +10,15 @@ function notFound() {
   });
 }
 
+const documentRetentionMs = 30 * 24 * 60 * 60_000;
+
+function retentionDeadline(eventAt = new Date()) {
+  if (!(eventAt instanceof Date) || Number.isNaN(eventAt.getTime())) {
+    throw new TypeError('A valid lifecycle event date is required.');
+  }
+  return new Date(eventAt.getTime() + documentRetentionMs);
+}
+
 function toDocumentDto(document) {
   return {
     id: String(document._id ?? document.id),
@@ -88,6 +97,18 @@ export default function createVerificationDocumentService({
     return content;
   }
 
+  async function recordDeniedDocumentRead(actorUserId, targetType, targetId, reason) {
+    if (!AuditLog || !actorUserId || !targetId) return;
+    await AuditLog.create({
+      actorUserId,
+      action: `DOCUMENT_CONTENT_READ:${reason}`,
+      targetType,
+      targetId,
+      outcome: 'Denied',
+      correlationId: randomUUID(),
+    });
+  }
+
   async function getOwnDocumentContent(userId, documentId) {
     const tutor = await getTutor(userId);
     const document = await VerificationDocument.findOne({
@@ -95,7 +116,10 @@ export default function createVerificationDocumentService({
       tutorId: tutor._id,
       storageState: 'Available',
     }).select('+storageKey').lean().exec();
-    if (!document) throw notFound();
+    if (!document) {
+      await recordDeniedDocumentRead(userId, 'TutorProfile', tutor._id, 'NotFoundOrNotOwned');
+      throw notFound();
+    }
     return readContent(document, userId);
   }
 
@@ -105,7 +129,10 @@ export default function createVerificationDocumentService({
       tutorId,
       storageState: 'Available',
     }).select('+storageKey').lean().exec();
-    if (!document) throw notFound();
+    if (!document) {
+      await recordDeniedDocumentRead(actorUserId, 'TutorProfile', tutorId, 'NotFoundOrNotOwned');
+      throw notFound();
+    }
     return readContent(document, actorUserId, { administrator: true });
   }
 
@@ -170,6 +197,30 @@ export default function createVerificationDocumentService({
       { $set: { retentionDueAt: dueAt } },
       session ? { session } : undefined,
     );
+  }
+
+  async function scheduleRetentionAfterReview({ documentId, decidedAt, session }) {
+    return scheduleDocumentRetention({
+      documentId,
+      dueAt: retentionDeadline(decidedAt),
+      session,
+    });
+  }
+
+  async function scheduleRetentionAfterReplacement({ documentId, decidedAt, session }) {
+    return scheduleDocumentRetention({
+      documentId,
+      dueAt: retentionDeadline(decidedAt),
+      session,
+    });
+  }
+
+  async function scheduleRetentionAfterTutorClosure({ tutorId, eventAt, session }) {
+    return scheduleTutorDocumentRetention({
+      tutorId,
+      dueAt: retentionDeadline(eventAt),
+      session,
+    });
   }
 
   async function markDeleted(documentId) {
@@ -393,7 +444,6 @@ export default function createVerificationDocumentService({
       sizeBytes: fileMetadata.sizeBytes,
       status: 'Pending',
       storageState: 'Uploading',
-      retentionDueAt: new Date(Date.now() + 30 * 24 * 60 * 60_000),
     });
     document.storageKey = `tutors/${tutor._id}/${document._id}`;
     await document.save();
@@ -430,6 +480,9 @@ export default function createVerificationDocumentService({
     releaseLawfulRetentionHold,
     scheduleDocumentRetention,
     scheduleTutorDocumentRetention,
+    scheduleRetentionAfterReview,
+    scheduleRetentionAfterReplacement,
+    scheduleRetentionAfterTutorClosure,
     runCleanupBatch,
   };
 }
