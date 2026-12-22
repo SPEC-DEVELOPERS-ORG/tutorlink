@@ -1,6 +1,6 @@
 # B3 and A3/A4 Profile Revision Integration Contract
 
-**Status:** Shared implementation contract
+**Status:** Shared implementation contract  
 **Owners:** Bilisomsa (B3), Anwar (A3/A4)
 
 ## 1. Ownership
@@ -32,7 +32,7 @@ Use a separate `ProfileRevision` collection. Each revision stores:
 - Status, submission and review timestamps, reviewer, and decision details.
 - Append-only `revisionEvents`.
 
-`TutorProfile.currentRevisionId` references the active non-final revision, including a revision in `CorrectionRequested`. `publishedProfile` remains the approved profile snapshot.
+`TutorProfile.currentRevisionId` references the active draft or submitted revision. `publishedProfile` remains the approved profile snapshot.
 
 Revision statuses are:
 
@@ -54,21 +54,15 @@ A correction request returns the same revision to an editable state. Resubmissio
 
 ## 5. Document Changes
 
-Document changes reference `VerificationDocument._id`. B3 stores document IDs and requested add, replace, or remove operations in the revision:
-
-- Add: `{ operation: "add", documentId }` for an uploaded document to add.
-- Remove: `{ operation: "remove", documentId }` for the currently approved document to remove after approval.
-- Replace: `{ operation: "replace", documentId, replacementDocumentId }` for the approved document and its uploaded replacement.
-
-B3 does not store storage keys or other private storage references in client-facing data.
+Document changes reference `VerificationDocument._id`. B3 stores document IDs and requested add, replace, or remove operations in the revision. B3 does not store storage keys or other private storage references in client-facing data.
 
 A document upload creates metadata but does not publish or verify the document. A replacement or removal does not affect the currently approved document until the associated profile revision is approved.
 
-The document module exposes application-service operations equivalent to:
+The document module exposes application-service operations to:
 
-- `getTutorDocuments(tutorId, { session })` — retrieve controlled metadata for submission validation.
-- `validatePendingDocumentChanges(tutorId, changes, { session })` — validate IDs, ownership, and eligibility.
-- `applyApprovedDocumentChanges(tutorId, changes, { session })` — apply metadata changes in the approval transaction.
+- Retrieve controlled document metadata for a tutor.
+- Validate document IDs, ownership, and eligibility for proposed changes.
+- Apply approved metadata changes using the supplied MongoDB session.
 
 Method names may follow the existing A3/A4 conventions; the ownership checks, inputs, outputs, and session support must remain equivalent.
 
