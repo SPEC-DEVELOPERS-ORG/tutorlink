@@ -11,6 +11,7 @@ import createTutorRoutes from './presentation/tutorRoutes.js';
 import createTutorProfileApiService from './application/tutorProfileService.js';
 import createTutorProfileApiController from './presentation/tutorProfileController.js';
 import createTutorProfileApiRoutes from './presentation/tutorProfileRoutes.js';
+import createTutorSearchService from './application/tutorSearchService.js';
 
 export default function createTutorModule({ authenticate, authorizeRoles, documentService, transactionRunner = withDatabaseTransaction, models = {} }) {
   assertTutorDocumentReviewService(documentService);
@@ -32,7 +33,8 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
   const controller = createTutorProfileController({ service });
   const revisionRoutes = createTutorRoutes({ controller, authenticate, authorizeRoles });
   const profileApiService = createTutorProfileApiService({ TutorProfile: TutorProfileModel });
-  const profileApiController = createTutorProfileApiController({ tutorProfileService: profileApiService });
+  const tutorSearchService = createTutorSearchService({ TutorProfile: TutorProfileModel });
+  const profileApiController = createTutorProfileApiController({ tutorProfileService: profileApiService, tutorSearchService });
   const profileApiRoutes = createTutorProfileApiRoutes({ controller: profileApiController, authenticate, authorizeRoles });
   return {
     ...revisionRoutes,
@@ -40,6 +42,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     service,
     controller,
     profileApiService,
+    tutorSearchService,
     profileApiController,
   };
 }
