@@ -38,6 +38,7 @@ export async function apiRequest(path, options = {}) {
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
 
   try {
+    const capturedGeneration = authStorage.getSessionGeneration();
     const originalToken = skipAuth ? null : await authStorage.getAccessToken();
     let token = originalToken;
     let response = await fetch(buildUrl(path, query), {
@@ -85,11 +86,19 @@ export async function apiRequest(path, options = {}) {
           if (refreshResponse.ok) {
             const session = refreshPayload?.data ?? refreshPayload;
             if (session?.accessToken) {
-              await authStorage.setAccessToken(session.accessToken);
-              if (session.refreshToken) {
-                await authStorage.setRefreshToken(session.refreshToken);
+              if (authStorage.isSessionGeneration(capturedGeneration)) {
+                await authStorage.setAccessToken(session.accessToken);
+                if (session.refreshToken) {
+                  await authStorage.setRefreshToken(session.refreshToken);
+                }
+                token = session.accessToken;
+              } else {
+                throw new ApiError({
+                  status: 401,
+                  code: 'SESSION_CHANGED',
+                  message: 'The session changed during this request.',
+                });
               }
-              token = session.accessToken;
               response = await fetch(buildUrl(path, query), {
                 ...rest,
                 signal: controller.signal,
@@ -108,23 +117,25 @@ export async function apiRequest(path, options = {}) {
                 : null;
             }
           } else if (refreshResponse.status === 401 || refreshResponse.status === 403) {
-            await authStorage.clearSession();
-            unauthorizedHandler(originalToken);
+            if (authStorage.isSessionGeneration(capturedGeneration)) {
+              await authStorage.clearSession();
+              unauthorizedHandler(token);
+            }
           }
         } catch (refreshError) {
-          if (!(refreshError instanceof TypeError) && refreshError?.name !== 'AbortError') {
-            // Preserve the stored session for transient refresh failures.
-          }
+          throw refreshError;
         }
       } else {
-        await authStorage.clearSession();
-        unauthorizedHandler(originalToken);
+        if (authStorage.isSessionGeneration(capturedGeneration)) {
+          await authStorage.clearSession();
+          unauthorizedHandler(originalToken);
+        }
       }
     }
 
     if (!response.ok) {
       if (response.status === 401 && !skipUnauthorizedRedirect && unauthorizedHandler) {
-        unauthorizedHandler(originalToken);
+        unauthorizedHandler(token || originalToken);
       }
 
       const message =
