@@ -1,16 +1,11 @@
 import mongoose from 'mongoose';
 import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
+import {
+  assignReportHandlingLevel,
+  reportReasonCategories,
+} from '../../domain/reportPolicy.js';
 
 const reportStatuses = ['Open', 'Under Review', 'Resolved', 'Dismissed'];
-const reportReasonCategories = [
-  'misleading_profile',
-  'inappropriate_review',
-  'spam',
-  'harassment',
-  'safety_concern',
-  'suspected_abuse',
-  'other',
-];
 
 const reportSchema = new mongoose.Schema(
   {
@@ -28,6 +23,7 @@ const reportSchema = new mongoose.Schema(
       enum: reportReasonCategories,
     },
     handlingLevel: { type: Number, required: true, enum: [1, 2, 3] },
+    immediateChildSafetyRisk: { type: Boolean, required: true, default: false },
     explanation: String,
     status: {
       type: String,
@@ -42,6 +38,19 @@ const reportSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+reportSchema.pre('validate', function assignInitialHandlingLevel() {
+  if (
+    this.isNew &&
+    reportReasonCategories.includes(this.reasonCategory) &&
+    typeof this.immediateChildSafetyRisk === 'boolean'
+  ) {
+    this.handlingLevel = assignReportHandlingLevel({
+      reasonCategory: this.reasonCategory,
+      immediateChildSafetyRisk: this.immediateChildSafetyRisk,
+    });
+  }
+});
 
 reportSchema.pre('validate', function synchronizeRetentionHold() {
   const isClosed = ['Resolved', 'Dismissed'].includes(this.status);
