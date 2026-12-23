@@ -7,6 +7,7 @@ import { ChangePasswordScreen } from '../features/auth/screens/ChangePasswordScr
 import { ParentProfileScreen } from '../features/parent/screens/ParentProfileScreen';
 import { ParentProfileFormScreen } from '../features/parent/screens/ParentProfileFormScreen';
 import { ParentAccountScreen } from '../features/parent/screens/ParentAccountScreen';
+import { RequestSubmissionScreen } from '../features/request-form/screens/RequestSubmissionScreen';
 import { tokens } from '../theme/tokens';
 
 const Stack = createNativeStackNavigator();
@@ -70,6 +71,11 @@ export function ParentNavigator() {
         name="ParentAccount"
         component={ParentAccountScreen}
         options={{ title: 'Account Settings' }}
+      />
+      <Stack.Screen
+        name="RequestSubmission"
+        component={RequestSubmissionScreen}
+        options={{ title: 'Request Tutoring' }}
       />
       <Stack.Screen
         name="ChangePassword"
