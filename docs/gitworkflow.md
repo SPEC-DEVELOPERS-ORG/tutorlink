@@ -31,7 +31,7 @@ TutorLink connects parents and guardians in Jimma city with local tutors who tea
 |---|---|---|
 | Mobile app | React Native + Expo | Parents/guardians and tutors |
 | Admin dashboard | React (web) | Administrators |
-| Backend API | Node.js + Express, MongoDB Atlas (Mongoose), Cloudflare R2 for documents | Used by both frontends |
+| Backend API | Node.js + Express, MongoDB Atlas (Mongoose), Supabase Storage for documents | Used by both frontends |
 
 Both frontends talk **only** to the backend API. Neither may connect to the database or file storage directly.
 
@@ -40,7 +40,7 @@ Both frontends talk **only** to the backend API. Neither may connect to the data
 | Member | Primary area | Owned directories | App prefix in branch names | Reviews PRs for | Merge rights |
 |---|---|---|---|---|---|
 | **Bilisomsa** | Backend — database, auth, tutor profiles/approval, search, request lifecycle, completion/contact rules, reviews (B1–B8) | `backend/src/modules/{auth,tutors,tutor-verification,tutor-search,tutoring-requests,reviews}` | `be` | All Anwar backend PRs; any API contract change | `staging` (backend) |
-| **Anwar** | Backend — server foundation, profile APIs, R2 storage, admin services, notifications, scheduler, deployment (A1–A8) | `backend/src/{app.js,server.js,config,shared}`, `backend/src/modules/{parents,notifications,administration}`, storage adapter, scheduler endpoint | `be`, `infra` | All Bilisomsa backend PRs; deployment/config PRs | `staging` (backend); **`main` release manager (backend)** |
+| **Anwar** | Backend — server foundation, profile APIs, Supabase Storage, admin services, notifications, scheduler, deployment (A1–A8) | `backend/src/{app.js,server.js,config,shared}`, `backend/src/modules/{parents,notifications,administration}`, storage adapter, scheduler endpoint | `be`, `infra` | All Bilisomsa backend PRs; deployment/config PRs | `staging` (backend); **`main` release manager (backend)** |
 | **Hawetu** | Mobile — foundation, navigation, auth screens, tutor screens, discovery screens (H1–H4, H6); admin dashboard with Robe (H5) | `mobile/src/{navigation,features/auth,features/tutor-*,features/search}`, shared parts of `admin-dashboard/` | `mobile`, `admin` | Robe's and Ayana's mobile PRs; Robe's dashboard PRs | `staging` (frontend); **`main` release manager (frontend)** |
 | **Robe** | Mobile — parent profile, requests, arrangements, reviews, notifications (R1–R4, R8); admin dashboard with Hawetu (R5–R7) | `mobile/src/features/{parent,requests,reviews,notifications}`, `admin-dashboard/src/features/*` | `mobile`, `admin` | Hawetu's mobile and dashboard PRs; Ayana's parent-flow PRs | `staging` (frontend); **`main` release manager (frontend)** |
 | **Ayana** | Supporting frontend — reusable components, parent request form, help screens, UI testing (AY1–AY4) | `mobile/src/components/`, `mobile/src/features/{help,request-form}` | `mobile` | Frontend PRs as a second reviewer for usability and test coverage | `staging` — own PRs only, after approval from Hawetu or Robe |
@@ -70,7 +70,7 @@ Every issue, branch, and PR refers to one of these IDs. The letter shows the own
 | **B8** | Backend validation, error handling, and technical review | Bilisomsa |
 | **A1** | Backend server and infrastructure foundation | Anwar |
 | **A2** | Parent and tutor profile API operations | Anwar |
-| **A3** | Cloudflare R2 document upload | Anwar |
+| **A3** | Supabase Storage document upload | Anwar |
 | **A4** | Secure document access, retention, and deletion | Anwar |
 | **A5** | Administrative user and account management | Anwar |
 | **A6** | Administrative reports, moderation, and statistics | Anwar |
@@ -185,7 +185,7 @@ Add the task ID when practical: `<type>/<task-id>-<app>-<short-description>`.
 | Branch type | Purpose | TutorLink example | Typical owner |
 |---|---|---|---|
 | `feature/` | New functionality | `feature/b2-be-auth-registration-login` | Bilisomsa |
-| `feature/` | New functionality | `feature/a3-be-r2-document-upload` | Anwar |
+| `feature/` | New functionality | `feature/a3-be-document-upload-stack` | Anwar |
 | `feature/` | New functionality | `feature/h3-mobile-tutor-profile-form` | Hawetu |
 | `feature/` | New functionality | `feature/r2-mobile-request-submission` | Robe |
 | `feature/` | New functionality | `feature/r6-admin-report-queue` | Robe / Hawetu |
@@ -275,7 +275,7 @@ Examples:
 ```text
 feat(auth): hash passwords and issue refresh-token cookie
 feat(requests): enforce Pending -> Accepted conditional update
-feat(storage): add private R2 upload adapter
+feat(storage): add private Supabase upload adapter
 feat(scheduler): add idempotent seven-day auto-completion
 fix(requests): return 409 when accepting a withdrawn request
 feat(mobile-tutor): add supporting-document picker
@@ -1010,7 +1010,7 @@ TutorLink has no real-time messaging in the MVP. Backend modules create in-app n
 |---|---|
 | `request.created` | A parent submits a tutoring request |
 | `request.accepted` / `request.declined` | The tutor responds to a request |
-| `request.withdrawn` | The parent withdraws a Pending request |
+| `request.withdrawn` (`RequestWithdrawn`) | The parent withdraws a Pending request |
 | `request.cancelled` | Either party (or the system) cancels |
 | `request.completion_requested` | One party marks the arrangement completed |
 | `request.completion_rejected` | The other party rejects completion |

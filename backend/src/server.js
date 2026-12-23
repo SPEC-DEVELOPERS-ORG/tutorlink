@@ -1,11 +1,17 @@
 import createApp from "./app.js";
 import config from "./config/env.js";
 import createAuthModule from "./modules/auth/index.js";
+import createParentProfileModule from "./modules/parents/index.js";
+import createTutorProfileModule from "./modules/tutors/index.js";
+import createTutorVerificationModule from "./modules/tutor-verification/index.js";
+import createNotificationModule from "./modules/notifications/index.js";
+import createTutoringRequestModule from "./modules/tutoring-requests/index.js";
 
 import {
   connectDatabase,
   disconnectDatabase,
   isDatabaseConnected,
+  withDatabaseTransaction,
 } from "./config/database.js";
 
 import { createServerLifecycle } from "./serverLifecycle.js";
@@ -26,10 +32,38 @@ const authModule = createAuthModule({
     rateLimits: config.auth.rateLimits,
   },
 });
+const parentProfileModule = createParentProfileModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+});
+const tutorVerificationModule = createTutorVerificationModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  config,
+  withDatabaseTransaction,
+});
+const tutorProfileModule = createTutorProfileModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  documentService: tutorVerificationModule.service,
+});
+const notificationModule = createNotificationModule();
+const tutoringRequestModule = createTutoringRequestModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  getTutorEligibility: tutorProfileModule.getRequestEligibility,
+  requestNotifications: notificationModule.requestNotifications,
+});
 const app = createApp({
   isDatabaseConnected,
   readinessState,
   authModule,
+  parentProfileRoutes: parentProfileModule.routes,
+  tutorProfileRoutes: tutorProfileModule.routes,
+  tutorModule: tutorProfileModule,
+  tutorVerificationRoutes: tutorVerificationModule.routes,
+  tutoringRequestRoutes: tutoringRequestModule.routes,
+  scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });

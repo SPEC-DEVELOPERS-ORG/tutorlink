@@ -1,26 +1,15 @@
 import mongoose from 'mongoose';
 import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
+import {
+  availabilityTimePattern,
+  daysOfWeek,
+  tutorCategories,
+} from '../../domain/tutorProfileValues.js';
 
 const { Schema } = mongoose;
 
-const daysOfWeek = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
 const MAX_AVAILABILITY_WINDOWS = 28;
 const MAX_WINDOWS_PER_DAY = 4;
-const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const tutorCategories = [
-  'CurrentUniversityStudent',
-  'UniversityGraduate',
-  'QualifiedTeacher',
-];
-
 function isOptionalObject(value) {
   return (
     value == null ||
@@ -31,8 +20,8 @@ function isOptionalObject(value) {
 const availabilityWindowSchema = new Schema(
   {
     dayOfWeek: { type: String, required: true, enum: daysOfWeek },
-    startTime: { type: String, required: true, match: timePattern },
-    endTime: { type: String, required: true, match: timePattern },
+    startTime: { type: String, required: true, match: availabilityTimePattern },
+    endTime: { type: String, required: true, match: availabilityTimePattern },
   },
   { _id: false },
 );
@@ -137,13 +126,7 @@ const tutorProfileSchema = new Schema(
         message: 'Published profile must be an object.',
       },
     },
-    pendingRevision: {
-      type: Schema.Types.Mixed,
-      validate: {
-        validator: isOptionalObject,
-        message: 'Pending revision must be an object.',
-      },
-    },
+    currentRevisionId: { type: Schema.Types.ObjectId, ref: 'ProfileRevision' },
   },
   { timestamps: true, optimisticConcurrency: true },
 );

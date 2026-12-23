@@ -179,10 +179,10 @@ const config = {
   },
 
   storage: {
-    accountId: process.env.R2_ACCOUNT_ID || "",
-    accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
-    bucketName: process.env.R2_BUCKET_NAME || "",
+    url: process.env.SUPABASE_URL || "",
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+    bucketName: process.env.SUPABASE_STORAGE_BUCKET || "",
+    maxUploadBytes: parseOptionalInteger("DOCUMENT_MAX_UPLOAD_BYTES"),
   },
 
   scheduler: {

@@ -12,15 +12,18 @@ import Review from '../../src/modules/reviews/infrastructure/models/Review.js';
 import VerificationDocument from '../../src/modules/tutor-verification/infrastructure/models/VerificationDocument.js';
 import TutoringRequest, {
   MAX_STATUS_HISTORY_ENTRIES,
+  requestNotificationEventTypes,
 } from '../../src/modules/tutoring-requests/infrastructure/models/TutoringRequest.js';
 import TutorProfile, {
   MAX_AVAILABILITY_WINDOWS,
 } from '../../src/modules/tutors/infrastructure/models/TutorProfile.js';
+import ProfileRevision from '../../src/modules/tutors/infrastructure/models/ProfileRevision.js';
 
 const models = [
   User,
   ParentProfile,
   TutorProfile,
+  ProfileRevision,
   VerificationDocument,
   TutoringRequest,
   Review,
@@ -88,6 +91,25 @@ test('documented unique and partial indexes are declared', () => {
     ),
     true,
   );
+});
+
+test('profile revisions preserve immutable submission snapshots and unique tutor revision numbers', async () => {
+  const revision = new ProfileRevision({
+    tutorId: new mongoose.Types.ObjectId(),
+    revisionNumber: 1,
+    revisionType: 'InitialSubmission',
+    proposedProfile: { fullName: 'Tutor Name' },
+    status: 'Submitted',
+    revisionEvents: [{
+      eventType: 'SUBMITTED',
+      actorUserId: new mongoose.Types.ObjectId(),
+      snapshot: { profile: { fullName: 'Tutor Name' }, documentChanges: [] },
+    }],
+  });
+  await assert.doesNotReject(revision.validate());
+  assert.equal(hasIndex(ProfileRevision, { tutorId: 1, revisionNumber: 1 }, (options) => options.unique === true), true);
+  assert.ok(revision.revisionEvents[0]._id);
+  assert.equal(hasIndex(AuditLog, { revisionId: 1, createdAt: 1 }), true);
 });
 
 test('tutor availability is weekly, non-overlapping, and bounded', async () => {
@@ -161,6 +183,14 @@ test('notification event content is finite and carries an idempotency key', asyn
     message: 'You have a new tutoring request.',
   });
   await assert.rejects(missingKey.validate(), mongoose.Error.ValidationError);
+
+  const requestWithdrawn = new Notification({
+    userId: new mongoose.Types.ObjectId(),
+    eventType: 'RequestWithdrawn',
+    message: 'A tutoring request was withdrawn.',
+    deduplicationKey: 'request:1:withdrawn:2',
+  });
+  await assert.doesNotReject(requestWithdrawn.validate());
 });
 
 test('request status history is actor-aware and capped', async () => {
@@ -190,6 +220,28 @@ test('request status history is actor-aware and capped', async () => {
     statusHistory: [{ toStatus: 'Pending', actorType: 'parent' }],
   });
   await assert.rejects(missingActor.validate(), mongoose.Error.ValidationError);
+});
+
+test('request notification events use the finite lifecycle events and keep delivery state', async () => {
+  const request = new TutoringRequest({
+    parentId: new mongoose.Types.ObjectId(),
+    tutorId: new mongoose.Types.ObjectId(),
+    learnerGradeLevel: 'Grade 8',
+    subjects: ['Mathematics'],
+    academicNeeds: 'Algebra support',
+    neighborhood: 'Jimma Center',
+    preferredSchedule: 'Weekends',
+    notificationEvents: [{
+      eventType: 'RequestWithdrawn',
+      recipientUserId: new mongoose.Types.ObjectId(),
+      deduplicationKey: 'request:1:withdrawn:2',
+    }],
+  });
+  await assert.doesNotReject(request.validate());
+  assert.ok(requestNotificationEventTypes.includes('RequestWithdrawn'));
+
+  request.notificationEvents[0].eventType = 'UnknownEvent';
+  await assert.rejects(request.validate(), mongoose.Error.ValidationError);
 });
 
 test('report fields use the selected finite status and reason enums', async () => {
