@@ -91,6 +91,10 @@ function setup(seed = [], {
     },
   };
   const StorageCleanupJob = {
+    find(filter) {
+      return createQuery(() => cleanupJobs.filter((job) =>
+        job.status === filter.status && job.lastErrorCode === filter.lastErrorCode), sessions);
+    },
     findOneAndUpdate(_filter, update) {
       return createQuery(() => {
         const job = cleanupJobs.find((entry) =>
@@ -207,7 +211,7 @@ function document(id, tutor = tutorId, overrides = {}) {
     contentType: 'application/pdf',
     sizeBytes: 2048,
     uploadedAt: new Date('2026-01-02T00:00:00.000Z'),
-    retentionDueAt: new Date('2027-01-01T00:00:00.000Z'),
+    retentionDueAt: new Date(Date.now() + 365 * 24 * 60 * 60_000),
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };
