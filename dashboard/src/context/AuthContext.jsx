@@ -17,6 +17,7 @@ export function AuthProvider({ children }) {
   const clearSession = useCallback(() => {
     dashboardSession.clear();
     setAdministrator(null);
+    setRestoreError('');
   }, []);
 
   const login = useCallback(async (phoneNumber, password) => {
@@ -86,6 +87,14 @@ export function AuthProvider({ children }) {
       setRestoreError('');
       return currentUser;
     } catch (error) {
+      if (error?.code === 'PASSWORD_CHANGE_REQUIRED') {
+        setAdministrator((current) => ({
+          ...(current || {}),
+          mustChangePassword: true,
+        }));
+        setRestoreError('');
+        return { mustChangePassword: true };
+      }
       if (error?.status === 401) {
         clearSession();
         setRestoreError('');
@@ -103,6 +112,7 @@ export function AuthProvider({ children }) {
     try {
       await logoutAdministrator();
       setAdministrator(null);
+      setRestoreError('');
       return { serverLogoutSucceeded: true, localDeleted: true };
     } catch {
       // Keep the current local session usable when server revocation fails.
@@ -124,6 +134,7 @@ export function AuthProvider({ children }) {
         if (currentUser?.role !== 'admin') throw new Error('FORBIDDEN');
         if (active) setAdministrator(currentUser);
       } catch (error) {
+        if (error?.code === 'SESSION_CHANGED') return;
         if (error?.code === 'PASSWORD_CHANGE_REQUIRED') {
           setAdministrator((current) => ({
             ...(current || {}),
@@ -138,8 +149,21 @@ export function AuthProvider({ children }) {
             const currentUser = await getCurrentAdministrator();
             if (currentUser?.role !== 'admin') throw new Error('FORBIDDEN');
             if (active) setAdministrator(currentUser);
-          } catch {
-            if (active) clearSession();
+          } catch (refreshError) {
+            if (!active || refreshError?.code === 'SESSION_CHANGED') return;
+            if (refreshError?.code === 'PASSWORD_CHANGE_REQUIRED') {
+              setAdministrator((current) => ({
+                ...(current || {}),
+                mustChangePassword: true,
+              }));
+              setRestoreError('');
+            } else if (refreshError?.status === 401 || refreshError?.status === 403) {
+              clearSession();
+            } else {
+              setRestoreError(
+                refreshError?.message || 'Unable to restore the administrator session.',
+              );
+            }
           }
         } else {
           if (active) {

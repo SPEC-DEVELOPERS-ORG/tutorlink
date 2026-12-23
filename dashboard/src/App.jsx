@@ -75,6 +75,16 @@ function LoginRoute() {
       </main>
     );
   }
+  if (location.state?.logoutUnconfirmed) {
+    return (
+      <>
+        <div className="login-alert" role="status">
+          You signed out on this device. The server did not confirm session revocation.
+        </div>
+        <AdminLoginPage />
+      </>
+    );
+  }
   return <AdminLoginPage />;
 }
 

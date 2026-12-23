@@ -43,7 +43,7 @@ async function attemptRequest(path, options, accessToken, csrfToken) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(`${ENV.API_BASE_URL}${path}`, {
+    const response = await fetch(`${ENV.API_BASE_URL}${path}`, {
       ...options,
       credentials: 'include',
       headers: {
@@ -56,32 +56,46 @@ async function attemptRequest(path, options, accessToken, csrfToken) {
       },
       signal: controller.signal,
     });
+    return { response, body: await readJson(response) };
   } finally {
     clearTimeout(timeout);
   }
 }
 
-function renewAdministratorSession() {
-  if (!sessionRefreshPromise) {
-    sessionRefreshPromise = import('./adminApi')
-      .then(({ refreshAdministratorSession }) => refreshAdministratorSession())
+function isSessionCurrent(session) {
+  return dashboardSession.getAccessToken() === session.accessToken &&
+    dashboardSession.getCsrfToken() === session.csrfToken;
+}
+
+function renewAdministratorSession(session) {
+  const isSameOwner = sessionRefreshPromise &&
+    sessionRefreshPromise.session.accessToken === session.accessToken &&
+    sessionRefreshPromise.session.csrfToken === session.csrfToken;
+  if (!isSameOwner) {
+    const refresh = import('./adminApi')
+      .then(({ refreshAdministratorSession }) => refreshAdministratorSession(session))
       .finally(() => {
-        sessionRefreshPromise = null;
+        if (sessionRefreshPromise?.promise === refresh) sessionRefreshPromise = null;
       });
+    sessionRefreshPromise = { session, promise: refresh };
   }
-  return sessionRefreshPromise;
+  return sessionRefreshPromise.promise;
 }
 
 export async function apiRequest(path, options = {}) {
   try {
-    let response = await attemptRequest(
+    const { skipSessionRefresh, sessionOwner, ...requestOptions } = options;
+    const session = sessionOwner || {
+      accessToken: dashboardSession.getAccessToken(),
+      csrfToken: dashboardSession.getCsrfToken(),
+    };
+    let { response, body } = await attemptRequest(
       path,
-      options,
-      dashboardSession.getAccessToken(),
-      dashboardSession.getCsrfToken(),
+      requestOptions,
+      session.accessToken,
+      session.csrfToken,
     );
 
-    let body = await readJson(response);
     if (
       response.status === 401 &&
       body?.code === 'AUTHENTICATION_REQUIRED' &&
@@ -90,21 +104,32 @@ export async function apiRequest(path, options = {}) {
       path !== '/auth/refresh' &&
       path !== '/users/me/password' &&
       body?.code !== 'INVALID_CURRENT_PASSWORD' &&
-      options.skipSessionRefresh !== true
+      skipSessionRefresh !== true
     ) {
       try {
-        const refreshed = await renewAdministratorSession();
+        const refreshed = await renewAdministratorSession(session);
+        if (!isSessionCurrent({
+          accessToken: refreshed?.accessToken,
+          csrfToken: refreshed?.csrfToken,
+        })) {
+          const error = new Error('The administrator session changed while it was being renewed.');
+          error.code = 'SESSION_CHANGED';
+          throw error;
+        }
         if (refreshed?.accessToken) {
-          response = await attemptRequest(
+          ({ response, body } = await attemptRequest(
             path,
-            options,
+            requestOptions,
             refreshed.accessToken,
             refreshed.csrfToken,
-          );
-          body = await readJson(response);
+          ));
         }
-      } catch {
-        // Preserve the original 401 response if refresh cannot be completed.
+      } catch (refreshError) {
+        if (refreshError?.code === 'SESSION_CHANGED') throw refreshError;
+        const error = new Error('The administrator session could not be renewed. Please retry.');
+        error.code = 'SESSION_REFRESH_FAILED';
+        error.cause = refreshError;
+        throw error;
       }
     }
 
