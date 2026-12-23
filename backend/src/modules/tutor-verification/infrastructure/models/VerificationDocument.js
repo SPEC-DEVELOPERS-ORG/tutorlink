@@ -22,6 +22,7 @@ const verificationDocumentSchema = new mongoose.Schema(
     },
     uploadedAt: Date,
     retentionDueAt: Date,
+    retentionDeletionStartedAt: { type: Date, select: false },
     deletedAt: Date,
     status: {
       type: String,
