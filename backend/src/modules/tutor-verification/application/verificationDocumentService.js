@@ -553,6 +553,21 @@ export default function createVerificationDocumentService({
           ...cancellable, storageState: 'CleanupPending',
         }).select('+storageKey').session(session).lean().exec();
         for (const document of queued) {
+          const postponed = await StorageCleanupJob.updateOne({
+            objectKey: document.storageKey,
+            status: { $in: ['Pending', 'Processing'] },
+            claimToken: null,
+          }, {
+            $set: { status: 'Pending', nextAttemptAt: dueAt, claimToken: null, claimExpiresAt: null },
+          }, { session });
+          if (postponed.modifiedCount) {
+            await VerificationDocument.updateOne(
+              { _id: document._id, retentionDeletionStartedAt: { $exists: false } },
+              { $set: { storageState: 'Available' } },
+              { session },
+            );
+            continue;
+          }
           const cancelled = await StorageCleanupJob.deleteOne({
             objectKey: document.storageKey,
             reason: 'Retention',
