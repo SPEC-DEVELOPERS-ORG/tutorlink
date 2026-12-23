@@ -2,6 +2,7 @@ import { ENV } from '../../config/env';
 
 const ACCESS_TOKEN_KEY = 'tutorlink.adminAccessToken';
 const CSRF_TOKEN_KEY = 'tutorlink.adminCsrfToken';
+let sessionRefreshPromise = null;
 
 export const dashboardSession = {
   getAccessToken() {
@@ -38,32 +39,6 @@ async function readJson(response) {
   }
 }
 
-async function refreshViaAdminApi() {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
-  try {
-    const response = await fetch(`${ENV.API_BASE_URL}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        Accept: 'application/json',
-        'x-client-type': 'dashboard',
-      },
-      signal: controller.signal,
-    });
-    const body = await readJson(response);
-    if (!response.ok) {
-      throw new Error(body?.message || 'Unable to refresh the session.');
-    }
-    const data = body?.data ?? {};
-    if (data.accessToken) dashboardSession.setAccessToken(data.accessToken);
-    if (data.csrfToken) dashboardSession.setCsrfToken(data.csrfToken);
-    return data;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 async function attemptRequest(path, options, accessToken, csrfToken) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
@@ -86,6 +61,17 @@ async function attemptRequest(path, options, accessToken, csrfToken) {
   }
 }
 
+function renewAdministratorSession() {
+  if (!sessionRefreshPromise) {
+    sessionRefreshPromise = import('./adminApi')
+      .then(({ refreshAdministratorSession }) => refreshAdministratorSession())
+      .finally(() => {
+        sessionRefreshPromise = null;
+      });
+  }
+  return sessionRefreshPromise;
+}
+
 export async function apiRequest(path, options = {}) {
   try {
     let response = await attemptRequest(
@@ -98,12 +84,16 @@ export async function apiRequest(path, options = {}) {
     let body = await readJson(response);
     if (
       response.status === 401 &&
+      body?.code === 'AUTHENTICATION_REQUIRED' &&
       path !== '/auth/login' &&
+      path !== '/auth/logout' &&
+      path !== '/auth/refresh' &&
       path !== '/users/me/password' &&
+      body?.code !== 'INVALID_CURRENT_PASSWORD' &&
       options.skipSessionRefresh !== true
     ) {
       try {
-        const refreshed = await refreshViaAdminApi();
+        const refreshed = await renewAdministratorSession();
         if (refreshed?.accessToken) {
           response = await attemptRequest(
             path,
