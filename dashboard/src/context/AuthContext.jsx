@@ -73,24 +73,40 @@ export function AuthProvider({ children }) {
   }, [clearSession]);
 
   const refreshAdministrator = useCallback(async () => {
-    const currentUser = await getCurrentAdministrator();
-    if (currentUser?.role !== 'admin') {
-      clearSession();
-      throw new Error('This account is not authorized to access the administrator dashboard.');
+    try {
+      const currentUser = await getCurrentAdministrator();
+      if (currentUser?.role !== 'admin') {
+        clearSession();
+        setRestoreError('');
+        const forbiddenError = new Error('This account is not authorized to access the administrator dashboard.');
+        forbiddenError.code = 'FORBIDDEN';
+        throw forbiddenError;
+      }
+      setAdministrator(currentUser);
+      setRestoreError('');
+      return currentUser;
+    } catch (error) {
+      if (error?.status === 401) {
+        clearSession();
+        setRestoreError('');
+      } else if (error?.code === 'FORBIDDEN') {
+        clearSession();
+        setRestoreError('');
+      } else {
+        setRestoreError(error?.message || 'Unable to restore the administrator session.');
+      }
+      throw error;
     }
-    setAdministrator(currentUser);
-    return currentUser;
   }, [clearSession]);
 
   const logout = useCallback(async () => {
     try {
       await logoutAdministrator();
+      setAdministrator(null);
       return { serverLogoutSucceeded: true, localDeleted: true };
     } catch {
-      dashboardSession.clear();
-      return { serverLogoutSucceeded: false, localDeleted: true };
-    } finally {
-      setAdministrator(null);
+      // Keep the current local session usable when server revocation fails.
+      return { serverLogoutSucceeded: false, localDeleted: false };
     }
   }, []);
 
@@ -151,7 +167,8 @@ export function AuthProvider({ children }) {
     login,
     logout,
     refreshAdministrator,
-  }), [administrator, loading, restoreError, login, logout, refreshAdministrator]);
+    clearSession,
+  }), [administrator, loading, restoreError, login, logout, refreshAdministrator, clearSession]);
 
   return (
     <AuthContext.Provider value={value}>
