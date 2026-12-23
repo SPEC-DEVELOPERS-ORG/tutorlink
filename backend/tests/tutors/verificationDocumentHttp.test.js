@@ -80,6 +80,7 @@ test('owner content route requires a tutor and streams the owned document', asyn
   });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(await response.text(), 'owned-file');
 });
 
@@ -95,5 +96,6 @@ test('admin content route is administrator-only and audits role denial', async (
     headers: { Authorization: 'Bearer admin-token' },
   });
   assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('cache-control'), 'no-store');
   assert.equal(await allowed.text(), 'review-file');
 });

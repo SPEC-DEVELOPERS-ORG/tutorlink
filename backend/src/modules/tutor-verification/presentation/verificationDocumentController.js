@@ -6,6 +6,7 @@ export default function createVerificationDocumentController({ service }) {
           request.auth?.userId,
           request.params.docId,
         );
+        response.set('Cache-Control', 'no-store');
         response.set('Content-Type', content.contentType || 'application/octet-stream');
         if (Number.isSafeInteger(content.sizeBytes)) {
           response.set('Content-Length', String(content.sizeBytes));
@@ -24,6 +25,7 @@ export default function createVerificationDocumentController({ service }) {
           request.params.docId,
           request.auth?.userId,
         );
+        response.set('Cache-Control', 'no-store');
         response.set('Content-Type', content.contentType || 'application/octet-stream');
         if (Number.isSafeInteger(content.sizeBytes)) {
           response.set('Content-Length', String(content.sizeBytes));

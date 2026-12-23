@@ -166,6 +166,24 @@ test('expired content is denied unless an active retention hold applies', async 
   assert.equal(held.downloads(), 1);
 });
 
+test('content remains readable when an active hold protects a queued retention deletion', async () => {
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageState: 'CleanupPending',
+    storageKey: 'private/key', status: 'Pending', uploadedAt: oldDate,
+  };
+  const held = createService({ document, reportHold: true });
+
+  await held.service.getOwnDocumentContent('user-id', 'doc-id');
+  await held.service.getTutorDocumentContent(tutor._id, 'doc-id', 'admin-id');
+  assert.equal(held.downloads(), 2);
+
+  const unheld = createService({ document });
+  await assert.rejects(unheld.service.getOwnDocumentContent('user-id', 'doc-id'), {
+    code: 'DOCUMENT_NOT_FOUND',
+  });
+  assert.equal(unheld.downloads(), 0);
+});
+
 test('administrator document reads are audit logged', async () => {
   const document = {
     _id: 'doc-id', tutorId: tutor._id, storageState: 'Available',

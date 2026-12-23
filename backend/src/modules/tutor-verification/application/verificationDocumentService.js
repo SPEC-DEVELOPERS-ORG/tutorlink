@@ -295,8 +295,9 @@ export default function createVerificationDocumentService({
     }
   }
 
-  async function readContent(document, actorUserId, { administrator = false } = {}) {
-    if (!document || document.storageState !== 'Available' || !document.storageKey) {
+  async function readContent(document, actorUserId, { administrator = false, allowCleanupPending = false } = {}) {
+    if (!document || (document.storageState !== 'Available' &&
+      !(allowCleanupPending && document.storageState === 'CleanupPending')) || !document.storageKey) {
       throw notFound();
     }
     const content = await storage.download({ objectKey: document.storageKey });
@@ -373,7 +374,7 @@ export default function createVerificationDocumentService({
     const document = await VerificationDocument.findOne({
       _id: documentId,
       tutorId: tutor._id,
-      storageState: 'Available',
+      storageState: { $in: ['Available', 'CleanupPending'] },
     }).select('+storageKey').lean().exec();
     if (!document) {
       const candidate = await VerificationDocument.findById(documentId)
@@ -387,29 +388,35 @@ export default function createVerificationDocumentService({
       throw notFound();
     }
     const retentionDueAt = documentRetentionDeadline(document);
-    if (retentionDueAt && retentionDueAt <= new Date() && !await hasActiveRetentionHold(tutor._id)) {
+    const retentionHoldActive = (document.storageState === 'CleanupPending' ||
+      (retentionDueAt && retentionDueAt <= new Date())) && await hasActiveRetentionHold(tutor._id);
+    if ((document.storageState === 'CleanupPending' ||
+      (retentionDueAt && retentionDueAt <= new Date())) && !retentionHoldActive) {
       await recordDeniedDocumentRead(userId, 'VerificationDocument', document._id, 'RetentionExpired');
       throw notFound();
     }
-    return readContent(document, userId);
+    return readContent(document, userId, { allowCleanupPending: retentionHoldActive });
   }
 
   async function getTutorDocumentContent(tutorId, documentId, actorUserId) {
     const document = await VerificationDocument.findOne({
       _id: documentId,
       tutorId,
-      storageState: 'Available',
+      storageState: { $in: ['Available', 'CleanupPending'] },
     }).select('+storageKey').lean().exec();
     if (!document) {
       await recordDeniedDocumentRead(actorUserId, 'TutorProfile', tutorId, 'NotFoundOrNotOwned');
       throw notFound();
     }
     const retentionDueAt = documentRetentionDeadline(document);
-    if (retentionDueAt && retentionDueAt <= new Date() && !await hasActiveRetentionHold(tutorId)) {
+    const retentionHoldActive = (document.storageState === 'CleanupPending' ||
+      (retentionDueAt && retentionDueAt <= new Date())) && await hasActiveRetentionHold(tutorId);
+    if ((document.storageState === 'CleanupPending' ||
+      (retentionDueAt && retentionDueAt <= new Date())) && !retentionHoldActive) {
       await recordDeniedDocumentRead(actorUserId, 'VerificationDocument', document._id, 'RetentionExpired');
       throw notFound();
     }
-    return readContent(document, actorUserId, { administrator: true });
+    return readContent(document, actorUserId, { administrator: true, allowCleanupPending: retentionHoldActive });
   }
 
   async function mutateLawfulRetentionHold(action, actorUserId, mutate) {
