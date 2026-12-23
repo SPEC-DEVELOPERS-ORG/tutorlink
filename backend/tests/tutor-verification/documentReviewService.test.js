@@ -45,7 +45,9 @@ function setup(seed = [], {
         const requestedIds = filter._id?.$in?.map(String);
         return documents.filter((document) =>
           String(document.tutorId) === String(filter.tutorId)
-          && document.storageState === filter.storageState
+          && (typeof filter.storageState === 'object'
+            ? filter.storageState.$in?.includes(document.storageState)
+            : !filter.storageState || document.storageState === filter.storageState)
           && (!requestedIds || requestedIds.includes(String(document._id))),
         );
       }, sessions);
@@ -75,8 +77,24 @@ function setup(seed = [], {
       Object.assign(document, update.$set);
       return { modifiedCount: 1 };
     },
+    async updateMany(filter, update, options) {
+      if (options?.session) sessions.push(options.session);
+      const ids = filter._id?.$in?.map(String) ?? [];
+      const matches = documents.filter((document) =>
+        ids.includes(String(document._id))
+        && String(document.tutorId) === String(filter.tutorId)
+        && document.storageState === filter.storageState
+        && (filter.retentionSubmittedAt?.$exists !== false || !document.retentionSubmittedAt),
+      );
+      for (const document of matches) Object.assign(document, update.$set);
+      return { modifiedCount: matches.length, matchedCount: matches.length };
+    },
   };
   const StorageCleanupJob = {
+    find(filter) {
+      return createQuery(() => cleanupJobs.filter((job) =>
+        job.status === filter.status && job.lastErrorCode === filter.lastErrorCode), sessions);
+    },
     findOneAndUpdate(_filter, update) {
       return createQuery(() => {
         const job = cleanupJobs.find((entry) =>
@@ -153,6 +171,7 @@ function setup(seed = [], {
     Report,
     Review,
     storage,
+    AuditLog: { create: async () => {} },
     maxUploadBytes: 10 * 1024 * 1024,
     withDatabaseTransaction: async (work) => {
       const documentsBefore = structuredClone(documents);
@@ -192,6 +211,7 @@ function document(id, tutor = tutorId, overrides = {}) {
     contentType: 'application/pdf',
     sizeBytes: 2048,
     uploadedAt: new Date('2026-01-02T00:00:00.000Z'),
+    retentionDueAt: new Date(Date.now() + 365 * 24 * 60 * 60_000),
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };
@@ -211,6 +231,52 @@ test('getTutorDocuments returns only available, safe metadata and forwards the M
   assert.equal(result[0].storageState, 'Available');
   assert.equal('storageKey' in result[0], false);
   assert.deepEqual(context.sessions, [session]);
+});
+
+test('expired unheld documents are excluded from profile support and cannot be referenced', async () => {
+  const expiredDocument = document(oldDocumentId, tutorId, {
+    retentionDueAt: new Date('2026-01-01T00:00:00.000Z'),
+  });
+  const context = setup([expiredDocument]);
+
+  assert.deepEqual(await context.service.getTutorDocuments(tutorId), []);
+  await assert.rejects(
+    context.service.validatePendingDocumentChanges(tutorId, [
+      { operation: 'add', documentId: oldDocumentId },
+    ]),
+    { code: 'DOCUMENT_NOT_ELIGIBLE', statusCode: 409 },
+  );
+});
+
+test('active retention holds preserve expired documents for profile review', async () => {
+  const expiredDocument = document(oldDocumentId, tutorId, {
+    retentionDueAt: new Date('2026-01-01T00:00:00.000Z'),
+  });
+  const context = setup([expiredDocument], { activeUserHold: true });
+
+  assert.equal((await context.service.getTutorDocuments(tutorId)).length, 1);
+  await context.service.validatePendingDocumentChanges(tutorId, [
+    { operation: 'add', documentId: oldDocumentId },
+  ]);
+});
+
+test('markDocumentsSubmitted records use in the same transaction and preserves the first submission time', async () => {
+  const submittedAt = new Date('2026-06-01T00:00:00.000Z');
+  const priorSubmission = new Date('2026-05-01T00:00:00.000Z');
+  const context = setup([
+    document(oldDocumentId),
+    document(replacementDocumentId, tutorId, { retentionSubmittedAt: priorSubmission }),
+  ]);
+
+  await context.service.markDocumentsSubmitted(
+    tutorId,
+    [oldDocumentId, replacementDocumentId],
+    { submittedAt, session },
+  );
+
+  assert.equal(context.documents.find((entry) => entry._id === oldDocumentId).retentionSubmittedAt, submittedAt);
+  assert.equal(context.documents.find((entry) => entry._id === replacementDocumentId).retentionSubmittedAt, priorSubmission);
+  assert.equal(context.sessions.at(-1), session);
 });
 
 test('validatePendingDocumentChanges rejects documents that are not available to the tutor', async () => {

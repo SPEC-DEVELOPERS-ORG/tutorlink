@@ -62,6 +62,7 @@ const app = createApp({
   tutorProfileRoutes: tutorProfileModule.routes,
   tutorModule: tutorProfileModule,
   tutorVerificationRoutes: tutorVerificationModule.routes,
+  tutorVerificationAdminRoutes: tutorVerificationModule.adminRoutes,
   tutoringRequestRoutes: tutoringRequestModule.routes,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,

@@ -124,6 +124,7 @@ export const createApp = ({
   parentProfileRoutes,
   tutorProfileRoutes,
   tutorVerificationRoutes,
+  tutorVerificationAdminRoutes,
   tutoringRequestRoutes,
   scheduledCleanupRoutes,
   authModule,
@@ -193,12 +194,17 @@ export const createApp = ({
   app.use("/api/v1/users", authModule.userAccountRoutes);
   app.use("/api/v1/parents", parentProfileRoutes);
   app.use("/api/v1/tutors", tutorProfileRoutes);
-  if (tutorModule?.tutorRoutes && tutorModule?.adminTutorRoutes) {
+  if (tutorModule?.tutorRoutes) {
     app.use("/api/v1/tutors", tutorModule.tutorRoutes);
-    app.use("/api/v1/admin/tutors", tutorModule.adminTutorRoutes);
   }
   if (tutorVerificationRoutes) {
     app.use("/api/v1/tutors", tutorVerificationRoutes);
+  }
+  if (tutorVerificationAdminRoutes) {
+    app.use("/api/v1/admin/tutors", tutorVerificationAdminRoutes);
+  }
+  if (tutorModule?.adminTutorRoutes) {
+    app.use("/api/v1/admin/tutors", tutorModule.adminTutorRoutes);
   }
   if (tutoringRequestRoutes) {
     app.use('/api/v1/requests', tutoringRequestRoutes);
