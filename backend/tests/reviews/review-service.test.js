@@ -9,6 +9,7 @@ const requestId = '65a000000000000000000003';
 function setup({ request = { _id: requestId, parentId, tutorId, status: 'Completed' }, duplicate = false } = {}) {
   const saved = [];
   const queries = [];
+  const paginationCalls = {};
   const reviewRows = [
     { _id: '65a000000000000000000004', tutorId, rating: 4, comment: 'Good', moderationStatus: 'Visible' },
     { _id: '65a000000000000000000005', tutorId, rating: 1, comment: 'Hidden', moderationStatus: 'Hidden' },
@@ -17,6 +18,8 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     session() { return this; },
     select() { return this; },
     sort() { return this; },
+    skip(value) { paginationCalls.skip = value; return this; },
+    limit(value) { paginationCalls.limit = value; return this; },
     lean() { return this; },
     exec: async () => value,
   });
@@ -38,6 +41,10 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
       queries.push(filter);
       return query(reviewRows.filter((row) => row.tutorId === filter.tutorId && row.moderationStatus === filter.moderationStatus));
     }
+    static countDocuments(filter) {
+      queries.push(filter);
+      return query(reviewRows.filter((row) => row.tutorId === filter.tutorId && row.moderationStatus === filter.moderationStatus).length);
+    }
   }
   let summaryUpdate;
   const service = createReviewService({
@@ -48,7 +55,7 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     updateTutorRatingSummary: async (id, options) => { summaryUpdate = { id: String(id), ...options }; },
     withTransaction: async (work) => work({ id: 'session' }),
   });
-  return { service, saved, queries, getSummaryUpdate: () => summaryUpdate };
+  return { service, saved, queries, paginationCalls, getSummaryUpdate: () => summaryUpdate };
 }
 
 test('a parent submits one review for a completed request and refreshes the tutor summary', async () => {
@@ -101,8 +108,17 @@ test('a unique-index conflict is reported as a duplicate review', async () => {
 
 test('retrieval returns visible reviews only for an approved active tutor', async () => {
   const context = setup();
-  const reviews = await context.service.listTutorReviews(tutorId);
-  assert.equal(reviews.length, 1);
-  assert.equal(reviews[0].id, '65a000000000000000000004');
+  const result = await context.service.listTutorReviews(tutorId, { page: '2', limit: '10' });
+  assert.equal(result.data.length, 1);
+  assert.equal(result.data[0].id, '65a000000000000000000004');
   assert.deepEqual(context.queries[0], { tutorId, moderationStatus: 'Visible' });
+  assert.deepEqual(result.pagination, { page: 2, limit: 10, totalItems: 1, totalPages: 1 });
+  assert.deepEqual(context.paginationCalls, { skip: 10, limit: 10 });
+});
+
+test('review retrieval rejects unsupported and out-of-range pagination', async () => {
+  const { service } = setup();
+  await assert.rejects(service.listTutorReviews(tutorId, { limit: '51' }), { code: 'VALIDATION_FAILED' });
+  await assert.rejects(service.listTutorReviews(tutorId, { page: '0' }), { code: 'VALIDATION_FAILED' });
+  await assert.rejects(service.listTutorReviews(tutorId, { cursor: 'x' }), { code: 'VALIDATION_FAILED' });
 });

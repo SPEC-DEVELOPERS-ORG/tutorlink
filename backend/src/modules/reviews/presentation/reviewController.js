@@ -11,9 +11,9 @@ export default function createReviewController({ service }) {
     },
     listForTutor: async (request, response, next) => {
       try {
-        const reviews = await service.listTutorReviews(request.params.id);
+        const result = await service.listTutorReviews(request.params.id, request.query);
         response.set('Cache-Control', 'no-store');
-        return response.status(200).json({ success: true, data: reviews });
+        return response.status(200).json({ success: true, ...result });
       } catch (error) {
         return next(error);
       }

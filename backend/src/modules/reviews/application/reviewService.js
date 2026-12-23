@@ -53,6 +53,36 @@ function toReviewDto(review) {
   };
 }
 
+const MAX_REVIEW_PAGE_SIZE = 50;
+
+function parseReviewPagination(query = {}) {
+  const unsupported = Object.keys(query).find((key) => !['page', 'limit'].includes(key));
+  const errors = [];
+  if (unsupported) errors.push({ field: unsupported, message: 'This query parameter is not accepted.' });
+  function parse(value, field, defaultValue, maximum = Number.MAX_SAFE_INTEGER) {
+    if (value === undefined) return defaultValue;
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
+      errors.push({ field, message: 'Use a positive integer.' });
+      return defaultValue;
+    }
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed > maximum) {
+      errors.push({ field, message: field === 'limit'
+        ? `Use a positive integer no greater than ${MAX_REVIEW_PAGE_SIZE}.`
+        : 'Use a positive integer.' });
+      return defaultValue;
+    }
+    return parsed;
+  }
+  const page = parse(query.page, 'page', 1);
+  const limit = parse(query.limit, 'limit', 20, MAX_REVIEW_PAGE_SIZE);
+  if (!Number.isSafeInteger((page - 1) * limit)) {
+    errors.push({ field: 'page', message: 'The requested page is too large.' });
+  }
+  if (errors.length) invalid('Review pagination is invalid.', errors);
+  return { page, limit };
+}
+
 export default function createReviewService({
   Review,
   TutoringRequest,
@@ -75,10 +105,10 @@ export default function createReviewService({
           if (!request) notFound();
           if (String(request.parentId) !== String(parentId) || request.status !== 'Completed') notEligible();
 
-          const [tutor, tutorUser] = await Promise.all([
-            TutorProfile.findOne({ userId: request.tutorId, approvalStatus: 'Approved' }).select('_id userId').session(session).lean().exec(),
-            User.findOne({ _id: request.tutorId, role: 'tutor', status: 'active' }).select('_id').session(session).lean().exec(),
-          ]);
+          const tutor = await TutorProfile.findOne({ userId: request.tutorId, approvalStatus: 'Approved' })
+            .select('_id userId').session(session).lean().exec();
+          const tutorUser = await User.findOne({ _id: request.tutorId, role: 'tutor', status: 'active' })
+            .select('_id').session(session).lean().exec();
           if (!tutor || !tutorUser) notFound();
 
           const review = new Review({
@@ -107,19 +137,31 @@ export default function createReviewService({
       }
     },
 
-    async listTutorReviews(tutorId) {
+    async listTutorReviews(tutorId, query) {
       if (typeof tutorId !== 'string' || !/^[a-f\d]{24}$/i.test(tutorId)) notFound();
+      const { page, limit } = parseReviewPagination(query);
       const [tutor, user] = await Promise.all([
         TutorProfile.findOne({ userId: tutorId, approvalStatus: 'Approved' }).select('_id').lean().exec(),
         User.findOne({ _id: tutorId, role: 'tutor', status: 'active' }).select('_id').lean().exec(),
       ]);
       if (!tutor || !user) notFound();
-      const reviews = await Review.find({ tutorId, moderationStatus: 'Visible' })
+      const filter = { tutorId, moderationStatus: 'Visible' };
+      const [totalItems, reviews] = await Promise.all([
+        Review.countDocuments(filter).exec(),
+        Review.find(filter)
         .select('tutorId rating comment createdAt')
         .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
         .lean()
-        .exec();
-      return reviews.map(toReviewDto);
+        .exec(),
+      ]);
+      return {
+        data: reviews.map(toReviewDto),
+        pagination: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) },
+      };
     },
   };
 }
+
+export { MAX_REVIEW_PAGE_SIZE };

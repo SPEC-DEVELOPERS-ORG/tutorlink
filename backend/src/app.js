@@ -204,6 +204,7 @@ export const createApp = ({
   app.use("/api/v1/auth", authModule.authRoutes);
   app.use("/api/v1/users", authModule.userAccountRoutes);
   app.use("/api/v1/parents", parentProfileRoutes);
+  if (tutorReviewRoutes) app.use('/api/v1/tutors', tutorReviewRoutes);
   app.use("/api/v1/tutors", tutorProfileRoutes);
   if (tutorModule?.tutorRoutes) {
     app.use("/api/v1/tutors", tutorModule.tutorRoutes);
@@ -221,7 +222,6 @@ export const createApp = ({
     app.use('/api/v1/requests', tutoringRequestRoutes);
   }
   if (reviewRoutes) app.use('/api/v1/reviews', reviewRoutes);
-  if (tutorReviewRoutes) app.use('/api/v1/tutors', tutorReviewRoutes);
   if (scheduledCleanupRoutes) {
     app.use('/api/v1/internal/scheduled', scheduledCleanupRoutes);
   }
