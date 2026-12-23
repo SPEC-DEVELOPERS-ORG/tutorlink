@@ -83,10 +83,12 @@ test('auth module returns request contact data without phone numbers for deactiv
 
   assert.deepEqual(await authModule.getRequestContactDetails('active-user'), {
     fullName: 'Active Example',
+    accountStatus: 'active',
     phoneNumber: '+251911111111',
   });
   assert.deepEqual(await authModule.getRequestContactDetails('deactivated-user'), {
     fullName: 'Former Example',
+    accountStatus: 'deactivated',
   });
   assert.equal(await authModule.getRequestContactDetails('missing-user'), null);
   assert.deepEqual(selected, ['+phoneNumber fullName status', '+phoneNumber fullName status', '+phoneNumber fullName status']);

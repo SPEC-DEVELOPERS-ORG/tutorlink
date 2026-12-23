@@ -32,7 +32,7 @@ export default function createTutoringRequestController({ service }) {
         return next(error);
       }
     },
-    get: respond((request) => service.getRequest(request.params.id, request.auth.userId)),
+    get: respond((request) => service.getRequest(request.params.id, request.auth.userId, request.auth.role)),
     accept: respond((request) => service.acceptRequest(request.params.id, request.auth.userId)),
     decline: respond((request) => service.declineRequest(request.params.id, request.auth.userId)),
     withdraw: respond((request) => service.withdrawRequest(request.params.id, request.auth.userId)),

@@ -43,7 +43,11 @@ class MemoryRequest {
   }
 
   static findOne(filter) {
-    return { exec: async () => MemoryRequest.documents.find((request) => matches(request, filter)) ?? null };
+    const query = {
+      select: () => query,
+      exec: async () => MemoryRequest.documents.find((request) => matches(request, filter)) ?? null,
+    };
+    return query;
   }
 
   static find(filter) {
@@ -91,13 +95,26 @@ class MemoryRequest {
   }
 }
 
-function setup({ eligible = true, failNotifications = false } = {}) {
+function setup({ eligible = true, failNotifications = false, failAudit = false } = {}) {
   MemoryRequest.documents = [];
   const delivered = [];
+  const audits = [];
   let shouldFailNotifications = failNotifications;
+  let shouldFailAudit = failAudit;
   const service = createTutoringRequestService({
     TutoringRequest: MemoryRequest,
     getTutorEligibility: async (id) => eligible && String(id) === tutorId ? { userId: tutorId } : null,
+    getRequestContactDetails: async (id) => {
+      if (String(id) === parentId) return { fullName: 'Parent Example', accountStatus: 'active', phoneNumber: '+251911111111' };
+      if (String(id) === tutorId) return { fullName: 'Tutor Example', accountStatus: 'active', phoneNumber: '+251922222222' };
+      return null;
+    },
+    AuditLog: {
+      create: async (audit) => {
+        if (shouldFailAudit) throw new Error('audit unavailable');
+        audits.push(audit);
+      },
+    },
     notifications: {
       create: async (event) => {
         if (shouldFailNotifications) throw new Error('temporary notification failure');
@@ -106,7 +123,13 @@ function setup({ eligible = true, failNotifications = false } = {}) {
     },
     now: () => new Date('2026-12-23T10:00:00.000Z'),
   });
-  return { service, delivered, setNotificationFailure: (value) => { shouldFailNotifications = value; } };
+  return {
+    service,
+    delivered,
+    audits,
+    setNotificationFailure: (value) => { shouldFailNotifications = value; },
+    setAuditFailure: (value) => { shouldFailAudit = value; },
+  };
 }
 
 const submission = {
@@ -215,6 +238,39 @@ test('either party may cancel during Completion Pending and the pending confirma
   assert.equal(cancelled.status, 'Cancelled');
   assert.equal(record.completionPendingAt, undefined);
   assert.equal(record.completionPendingBy, undefined);
+});
+
+test('request details reveal the other party phone and address only while access is active and audit address reads first', async () => {
+  const { service, audits } = setup();
+  const pending = await service.createRequest(parentId, submission);
+  const waiting = await service.getRequest(pending.id, parentId, 'parent');
+  assert.deepEqual(waiting.otherParty, { fullName: 'Tutor Example' });
+  assert.equal(Object.hasOwn(waiting, 'serviceAddress'), false);
+
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  record.serviceAddress = 'Synthetic address, Jimma';
+  const detail = await service.getRequest(pending.id, parentId, 'parent');
+
+  assert.deepEqual(detail.otherParty, {
+    fullName: 'Tutor Example',
+    phoneNumber: '+251922222222',
+  });
+  assert.equal(detail.serviceAddress, 'Synthetic address, Jimma');
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].action, 'REQUEST_SERVICE_ADDRESS_READ');
+  assert.equal(audits[0].targetId, record._id);
+  assert.equal(Object.hasOwn(audits[0], 'serviceAddress'), false);
+});
+
+test('address access fails closed when the required audit write fails', async () => {
+  const { service } = setup({ failAudit: true });
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  record.serviceAddress = 'Synthetic address, Jimma';
+
+  await assert.rejects(service.getRequest(pending.id, parentId, 'parent'), /audit unavailable/);
 });
 
 test('a failed notification remains pending and is retried on a later request read', async () => {

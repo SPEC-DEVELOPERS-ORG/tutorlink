@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import TutoringRequestError from '../domain/TutoringRequestError.js';
 import { canDecideCompletion, canStartCompletion } from '../domain/completionRules.js';
+import { canReadAccountPhoneNumber, canReadRequestContactDetails } from '../domain/requestAccessRules.js';
 
 const requestInputFields = [
   'learnerGradeLevel',
@@ -94,6 +96,8 @@ function validateSubmission(input) {
 export default function createTutoringRequestService({
   TutoringRequest,
   getTutorEligibility,
+  getRequestContactDetails,
+  AuditLog,
   notifications,
   now = () => new Date(),
 }) {
@@ -127,12 +131,16 @@ export default function createTutoringRequestService({
     };
   }
 
-  async function getOwnedRequest(requestId, userId) {
+  async function getOwnedRequest(requestId, userId, { includeAddress = false, status } = {}) {
     if (!mongoose.isValidObjectId(requestId)) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
-    const request = await TutoringRequest.findOne({
+    const filter = {
       _id: requestId,
       $or: [{ parentId: userId }, { tutorId: userId }],
-    }).exec();
+      ...(status ? { status } : {}),
+    };
+    let query = TutoringRequest.findOne(filter);
+    if (includeAddress) query = query.select('+serviceAddress');
+    const request = await query.exec();
     if (!request) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
     return request;
   }
@@ -229,10 +237,48 @@ export default function createTutoringRequestService({
     };
   }
 
-  async function getRequest(requestId, userId) {
-    const request = await getOwnedRequest(requestId, userId);
+  async function getRequest(requestId, userId, role) {
+    let request = await getOwnedRequest(requestId, userId);
+    if (canReadRequestContactDetails(request.status)) {
+      try {
+        request = await getOwnedRequest(requestId, userId, {
+          includeAddress: true,
+          status: request.status,
+        });
+      } catch (error) {
+        if (error?.statusCode !== 404) throw error;
+        request = await getOwnedRequest(requestId, userId);
+      }
+    }
     await dispatchPendingNotifications(request);
-    return requestDto(request);
+    const result = requestDto(request);
+    const otherPartyId = role === 'parent' ? request.tutorId : request.parentId;
+    const otherParty = await getRequestContactDetails(otherPartyId);
+    if (otherParty) {
+      result.otherParty = { fullName: otherParty.fullName };
+      if (
+        canReadRequestContactDetails(request.status) &&
+        canReadAccountPhoneNumber(otherParty.accountStatus) &&
+        otherParty.phoneNumber
+      ) {
+        result.otherParty.phoneNumber = otherParty.phoneNumber;
+      }
+    }
+    if (
+      canReadRequestContactDetails(request.status) &&
+      request.serviceAddress != null
+    ) {
+      await AuditLog.create({
+        actorUserId: userId,
+        action: 'REQUEST_SERVICE_ADDRESS_READ',
+        targetType: 'tutoringRequest',
+        targetId: request._id,
+        outcome: 'success',
+        correlationId: randomUUID(),
+      });
+      result.serviceAddress = request.serviceAddress;
+    }
+    return result;
   }
 
   async function acceptRequest(requestId, userId) {

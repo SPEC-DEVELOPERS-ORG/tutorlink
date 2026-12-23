@@ -120,6 +120,7 @@ export default function createAuthModule({
     if (!account) return null;
     return {
       fullName: account.fullName,
+      accountStatus: account.status,
       ...(account.status === 'deactivated' || !account.phoneNumber
         ? {}
         : { phoneNumber: account.phoneNumber }),
