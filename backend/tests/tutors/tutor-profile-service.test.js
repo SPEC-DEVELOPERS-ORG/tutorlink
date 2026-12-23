@@ -17,6 +17,8 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
   let revisionSequence = 0;
   const audit = [];
   const appliedDocuments = [];
+  const submittedDocumentMarks = [];
+  const rejectedDocumentRetentionSchedules = [];
   const profiles = {
     findByUserId: async () => profile,
     findById: async () => profile,
@@ -45,6 +47,12 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     documents: {
       getTutorDocuments: async () => currentDocuments,
       validatePendingDocumentChanges: async () => {},
+      markDocumentsSubmitted: async (tutorId, documentIds, options) => {
+        submittedDocumentMarks.push({ tutorId, documentIds, options });
+      },
+      scheduleRetentionAfterRevisionRejection: async (tutorId, documentIds, options) => {
+        rejectedDocumentRetentionSchedules.push({ tutorId, documentIds, options });
+      },
       applyApprovedDocumentChanges: async (_tutorId, changes) => appliedDocuments.push(...changes),
     },
     withTransaction: async (work) => work({ id: 'session-1' }),
@@ -55,6 +63,8 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     revisions,
     audit,
     appliedDocuments,
+    submittedDocumentMarks,
+    rejectedDocumentRetentionSchedules,
     userId,
     user,
     setDocuments(value) { currentDocuments = value; },
@@ -86,12 +96,29 @@ test('creation rejects missing required fields and non-tutor accounts', async ()
   await assert.rejects(service.create(context.userId, valid), { code: 'FORBIDDEN' });
 });
 
+test('profile input rejects categories outside the shared category list', async () => {
+  const context = setup({ documents: [] });
+  await assert.rejects(
+    context.service.create(context.userId, { ...valid, category: 'UnlistedTutorCategory' }),
+    { code: 'VALIDATION_FAILED' },
+  );
+  await assert.rejects(
+    context.service.update(context.userId, { category: 'UnlistedTutorCategory' }),
+    { code: 'VALIDATION_FAILED' },
+  );
+});
+
 test('initial submission creates a revision and approval publishes without verifying credentials', async () => {
   const context = setup({ documents: [{ id: 'doc-1' }] });
   await context.service.create(context.userId, valid);
   const result = await context.service.submit(context.userId);
   assert.equal(result.revision.status, 'Submitted');
   assert.equal(result.profile.approvalStatus, 'Submitted');
+  assert.deepEqual(context.submittedDocumentMarks[0], {
+    tutorId: 'tutor-1',
+    documentIds: ['doc-1'],
+    options: { submittedAt: result.revision.submittedAt, session: { id: 'session-1' } },
+  });
   const decision = await decide(context, 'approve', undefined, result.revision);
   assert.equal(decision.profile.approvalStatus, 'Approved');
   assert.equal(decision.profile.credentialStatus, 'Pending');
@@ -108,6 +135,37 @@ test('minor edits publish immediately; material edits use a ProfileRevision', as
   assert.equal(revision.status, 'Draft');
   assert.equal(revision.revisionType, 'MaterialUpdate');
   assert.equal(context.profile.publishedProfile.institution, 'Jimma University');
+});
+
+test('PATCH rejects non-numeric rate amounts and unsupported nested public fields', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, save: async () => {} } });
+  for (const [input, expectedField] of [
+    [{ rates: { amount: '120', pricingUnit: 'hour', currency: 'ETB' } }, 'rates.amount'],
+    [{ rates: { amount: 120, pricingUnit: 'hour', currency: 'ETB', internalNote: 'private' } }, 'rates.internalNote'],
+    [{ availability: [{ dayOfWeek: 'Monday', startTime: '09:00', endTime: '10:00', internalNote: 'private' }] }, 'availability[0].internalNote'],
+  ]) {
+    await assert.rejects(
+      context.service.update(context.userId, input),
+      (error) => error.code === 'VALIDATION_FAILED' && error.errors.some((entry) => entry.field === expectedField),
+    );
+  }
+  assert.equal(context.profile.publishedProfile.rates.amount, 100);
+});
+
+test('PATCH rejects invalid availability windows with field-level errors', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, save: async () => {} } });
+  for (const [window, expectedField] of [
+    [{ dayOfWeek: 'Monday', startTime: '09:00' }, 'availability[0].endTime'],
+    [{ dayOfWeek: 'Funday', startTime: '09:00', endTime: '10:00' }, 'availability[0].dayOfWeek'],
+    [{ dayOfWeek: 'Monday', startTime: '9:00', endTime: '10:00' }, 'availability[0].startTime'],
+    [{ dayOfWeek: 'Monday', startTime: '10:00', endTime: '10:00' }, 'availability[0].endTime'],
+  ]) {
+    await assert.rejects(
+      context.service.update(context.userId, { availability: [window] }),
+      (error) => error.code === 'VALIDATION_FAILED' && error.errors.some((entry) => entry.field === expectedField),
+    );
+  }
+  assert.deepEqual(context.profile.publishedProfile.availability, valid.availability);
 });
 
 test('name changes remain pending until approval, then update User and published snapshot', async () => {
@@ -135,10 +193,22 @@ test('correction and resubmission reuse the revision and preserve submitted snap
 });
 
 test('rejected material revisions remain immutable history and leave published data unchanged', async () => {
-  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
-  const revision = await context.service.update(context.userId, { institution: 'Proposed University' });
+  const context = setup({
+    existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} },
+    documents: [{ id: 'unchanged-doc' }, { id: 'removed-doc' }, { id: 'added-doc' }, { id: 'replacement-doc' }],
+  });
+  const revision = await context.service.update(context.userId, { institution: 'Proposed University' }, [
+    { operation: 'remove', documentId: 'removed-doc' },
+    { operation: 'add', documentId: 'added-doc' },
+    { operation: 'replace', documentId: 'replacement-doc', replacementDocumentId: 'replacement-upload' },
+  ]);
   await context.service.submit(context.userId);
   const rejected = await decide(context, 'reject', 'Not supported by documents.');
+  assert.deepEqual(context.rejectedDocumentRetentionSchedules, [{
+    tutorId: 'tutor-1',
+    documentIds: ['added-doc', 'replacement-upload'],
+    options: { decidedAt: rejected.revision.reviewedAt, session: { id: 'session-1' } },
+  }]);
   assert.equal(rejected.revision._id, revision._id);
   assert.equal(rejected.revision.status, 'Rejected');
   assert.equal(rejected.profile.publishedProfile.institution, 'Jimma University');
@@ -154,6 +224,7 @@ test('document changes validate operation shape and do not publish before approv
   assert.equal(revision.documentChanges[0].operation, 'remove');
   assert.deepEqual(context.appliedDocuments, []);
   await context.service.submit(context.userId);
+  assert.deepEqual(context.submittedDocumentMarks.at(-1).documentIds, ['doc-2']);
   await decide(context, 'approve');
   assert.deepEqual(context.appliedDocuments, [{ operation: 'remove', documentId: 'doc-1' }]);
   assert.equal(context.profile.credentialStatus, 'Pending');

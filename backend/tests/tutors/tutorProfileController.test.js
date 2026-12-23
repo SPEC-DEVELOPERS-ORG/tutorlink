@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import createTutorProfileController from '../../src/modules/tutors/presentation/TutorProfileController.js';
+import createTutorRevisionController from '../../src/modules/tutors/presentation/tutorRevisionController.js';
 
 function response() {
   return {
@@ -13,7 +13,7 @@ function response() {
 
 test('controller preserves omitted and explicitly empty documentChanges', async () => {
   const calls = [];
-  const controller = createTutorProfileController({
+  const controller = createTutorRevisionController({
     service: { update: async (...args) => { calls.push(args); return {}; } },
   });
 
@@ -26,7 +26,7 @@ test('controller preserves omitted and explicitly empty documentChanges', async 
 
 test('both administrative handlers forward the reviewed submission event ID', async () => {
   const calls = [];
-  const controller = createTutorProfileController({
+  const controller = createTutorRevisionController({
     service: {
       decide: async (...args) => { calls.push(args); return {}; },
       decideRevision: async (...args) => { calls.push(args); return {}; },

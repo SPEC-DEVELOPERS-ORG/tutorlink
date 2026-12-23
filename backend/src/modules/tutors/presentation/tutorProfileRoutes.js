@@ -1,5 +1,6 @@
 import express from 'express';
 import { validateTutorProfileCreate } from './tutorProfileValidation.js';
+import { validateTutorSearchQuery } from './tutorSearchValidation.js';
 
 function validateCreate(request, response, next) {
   try {
@@ -16,11 +17,21 @@ export default function createTutorProfileRoutes({
   authorizeRoles,
 }) {
   const router = express.Router();
-  const requireTutor = authenticate();
+  const requireAuthenticatedUser = authenticate();
   const tutorRole = authorizeRoles('tutor');
+  const requireParent = authorizeRoles('parent');
 
-  router.get('/me', requireTutor, tutorRole, controller.getOwnProfile);
-  router.post('/me', requireTutor, tutorRole, validateCreate, controller.createOwnProfile);
+  router.get('/', requireAuthenticatedUser, requireParent, (request, response, next) => {
+    try {
+      request.validatedTutorSearch = validateTutorSearchQuery(request.query);
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  }, controller.search);
+
+  router.get('/me', requireAuthenticatedUser, tutorRole, controller.getOwnProfile);
+  router.post('/me', requireAuthenticatedUser, tutorRole, validateCreate, controller.createOwnProfile);
 
   return router;
 }

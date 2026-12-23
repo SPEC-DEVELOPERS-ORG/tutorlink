@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { Readable } from 'node:stream';
 
 export default function createSupabaseStorageAdapter({ url, serviceRoleKey, bucketName }) {
   let validUrl = false;
@@ -35,6 +36,16 @@ export default function createSupabaseStorageAdapter({ url, serviceRoleKey, buck
     },
     delete({ objectKey }) {
       return runStorageOperation(() => client.storage.from(bucketName).remove([objectKey]));
+    },
+    async download({ objectKey }) {
+      if (!client) throw new Error('Document storage is not configured.');
+      const { data, error } = await client.storage.from(bucketName).download(objectKey);
+      if (error || !data) throw new Error('Document storage operation failed.');
+      return {
+        stream: Readable.fromWeb(data.stream()),
+        contentType: data.type,
+        sizeBytes: data.size,
+      };
     },
   };
 }

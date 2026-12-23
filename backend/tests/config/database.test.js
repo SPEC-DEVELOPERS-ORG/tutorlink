@@ -6,6 +6,8 @@ import TutorProfile from "../../src/modules/tutors/infrastructure/models/TutorPr
 import ProfileRevision from "../../src/modules/tutors/infrastructure/models/ProfileRevision.js";
 import VerificationDocument from "../../src/modules/tutor-verification/infrastructure/models/VerificationDocument.js";
 import StorageCleanupJob from "../../src/modules/tutor-verification/infrastructure/models/StorageCleanupJob.js";
+import Notification from "../../src/modules/notifications/infrastructure/models/Notification.js";
+import TutoringRequest from "../../src/modules/tutoring-requests/infrastructure/models/TutoringRequest.js";
 
 test("database connection uses the configured server selection timeout", async () => {
   const originalMongoUri = process.env.MONGODB_URI;
@@ -22,6 +24,8 @@ test("database connection uses the configured server selection timeout", async (
   const originalRevisionCreateIndexes = ProfileRevision.createIndexes;
   const originalDocumentCreateIndexes = VerificationDocument.createIndexes;
   const originalCleanupCreateIndexes = StorageCleanupJob.createIndexes;
+  const originalNotificationCreateIndexes = Notification.createIndexes;
+  const originalRequestCreateIndexes = TutoringRequest.createIndexes;
   const fakeMongoUri = "mongodb://127.0.0.1:27017/tutorlink-test";
   const configuredTimeout = 12345;
   let connectionArguments;
@@ -50,6 +54,12 @@ test("database connection uses the configured server selection timeout", async (
   StorageCleanupJob.createIndexes = async () => {
     createdIndexes.push("StorageCleanupJob");
   };
+  Notification.createIndexes = async () => {
+    createdIndexes.push("Notification");
+  };
+  TutoringRequest.createIndexes = async () => {
+    createdIndexes.push("TutoringRequest");
+  };
 
   try {
     const { connectDatabase } = await import(
@@ -64,6 +74,8 @@ test("database connection uses the configured server selection timeout", async (
     ProfileRevision.createIndexes = originalRevisionCreateIndexes;
     VerificationDocument.createIndexes = originalDocumentCreateIndexes;
     StorageCleanupJob.createIndexes = originalCleanupCreateIndexes;
+    Notification.createIndexes = originalNotificationCreateIndexes;
+    TutoringRequest.createIndexes = originalRequestCreateIndexes;
 
     if (originalMongoUri === undefined) {
       delete process.env.MONGODB_URI;
@@ -107,6 +119,8 @@ test("database connection uses the configured server selection timeout", async (
     "ProfileRevision",
     "VerificationDocument",
     "StorageCleanupJob",
+    "Notification",
+    "TutoringRequest",
   ]);
 });
 
@@ -125,11 +139,15 @@ test("database connection does not complete until profile indexes are ensured", 
   const originalRevisionCreateIndexes = ProfileRevision.createIndexes;
   const originalDocumentCreateIndexes = VerificationDocument.createIndexes;
   const originalCleanupCreateIndexes = StorageCleanupJob.createIndexes;
+  const originalNotificationCreateIndexes = Notification.createIndexes;
+  const originalRequestCreateIndexes = TutoringRequest.createIndexes;
   let releaseParentIndexes;
   let releaseTutorIndexes;
   let releaseRevisionIndexes;
   let releaseDocumentIndexes;
   let releaseCleanupIndexes;
+  let releaseNotificationIndexes;
+  let releaseRequestIndexes;
 
   process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/tutorlink-test";
   process.env.SERVER_SELECTION_TIMEOUT_MS = "12345";
@@ -152,6 +170,12 @@ test("database connection does not complete until profile indexes are ensured", 
   StorageCleanupJob.createIndexes = () => new Promise((resolve) => {
     releaseCleanupIndexes = resolve;
   });
+  Notification.createIndexes = () => new Promise((resolve) => {
+    releaseNotificationIndexes = resolve;
+  });
+  TutoringRequest.createIndexes = () => new Promise((resolve) => {
+    releaseRequestIndexes = resolve;
+  });
 
   let connectionSettled = false;
   try {
@@ -170,6 +194,8 @@ test("database connection does not complete until profile indexes are ensured", 
     releaseRevisionIndexes();
     releaseDocumentIndexes();
     releaseCleanupIndexes();
+    releaseNotificationIndexes();
+    releaseRequestIndexes();
     await connection;
     assert.equal(connectionSettled, true);
   } finally {
@@ -179,6 +205,8 @@ test("database connection does not complete until profile indexes are ensured", 
     ProfileRevision.createIndexes = originalRevisionCreateIndexes;
     VerificationDocument.createIndexes = originalDocumentCreateIndexes;
     StorageCleanupJob.createIndexes = originalCleanupCreateIndexes;
+    Notification.createIndexes = originalNotificationCreateIndexes;
+    TutoringRequest.createIndexes = originalRequestCreateIndexes;
 
     if (originalMongoUri === undefined) {
       delete process.env.MONGODB_URI;
@@ -210,6 +238,65 @@ test("database connection does not complete until profile indexes are ensured", 
     } else {
       process.env.NODE_ENV = originalNodeEnv;
     }
+  }
+});
+
+test("database connection rejects startup when request or notification index creation fails", async () => {
+  const originalMongoUri = process.env.MONGODB_URI;
+  const originalServerSelectionTimeout = process.env.SERVER_SELECTION_TIMEOUT_MS;
+  const originalHttpDrainTimeout = process.env.HTTP_DRAIN_TIMEOUT_MS;
+  const originalShutdownTimeout = process.env.SHUTDOWN_TIMEOUT_MS;
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalMongooseConnect = mongoose.connect;
+  const models = [
+    ParentProfile,
+    TutorProfile,
+    ProfileRevision,
+    VerificationDocument,
+    StorageCleanupJob,
+    Notification,
+    TutoringRequest,
+  ];
+  const originalCreateIndexes = models.map((model) => model.createIndexes);
+  const originalConsoleError = console.error;
+
+  process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/tutorlink-test";
+  process.env.SERVER_SELECTION_TIMEOUT_MS = "12345";
+  process.env.HTTP_DRAIN_TIMEOUT_MS = "5000";
+  process.env.SHUTDOWN_TIMEOUT_MS = "20000";
+  process.env.NODE_ENV = "test";
+  mongoose.connect = async () => {};
+  console.error = () => {};
+  try {
+    for (const [model, modelName] of [
+      [Notification, "notification"],
+      [TutoringRequest, "request"],
+    ]) {
+      for (const candidate of models) candidate.createIndexes = async () => {};
+      model.createIndexes = async () => {
+        throw new Error(`${modelName} index build failed`);
+      };
+      const { connectDatabase } = await import(
+        `../../src/config/database.js?database-index-failure-test=${modelName}-${Date.now()}`
+      );
+      await assert.rejects(connectDatabase(), new RegExp(`${modelName} index build failed`));
+    }
+  } finally {
+    mongoose.connect = originalMongooseConnect;
+    console.error = originalConsoleError;
+    models.forEach((model, index) => {
+      model.createIndexes = originalCreateIndexes[index];
+    });
+    if (originalMongoUri === undefined) delete process.env.MONGODB_URI;
+    else process.env.MONGODB_URI = originalMongoUri;
+    if (originalServerSelectionTimeout === undefined) delete process.env.SERVER_SELECTION_TIMEOUT_MS;
+    else process.env.SERVER_SELECTION_TIMEOUT_MS = originalServerSelectionTimeout;
+    if (originalHttpDrainTimeout === undefined) delete process.env.HTTP_DRAIN_TIMEOUT_MS;
+    else process.env.HTTP_DRAIN_TIMEOUT_MS = originalHttpDrainTimeout;
+    if (originalShutdownTimeout === undefined) delete process.env.SHUTDOWN_TIMEOUT_MS;
+    else process.env.SHUTDOWN_TIMEOUT_MS = originalShutdownTimeout;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   }
 });
 

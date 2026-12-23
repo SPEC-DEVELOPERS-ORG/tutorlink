@@ -51,6 +51,7 @@ function clone(profile) {
 function createMemoryTutorProfileModel() {
   const profilesByUserId = new Map();
   let nextId = 1;
+  let searchResult = [];
 
   function query(profile) {
     return { lean: () => ({ exec: async () => clone(profile) }) };
@@ -60,7 +61,10 @@ function createMemoryTutorProfileModel() {
     clear() {
       profilesByUserId.clear();
       nextId = 1;
+      searchResult = [];
     },
+    setSearchResult(result) { searchResult = result; },
+    aggregate() { return { exec: async () => searchResult }; },
     seed(profile) {
       const saved = { _id: `tutor-profile-${nextId++}`, ...profile };
       profilesByUserId.set(profile.userId, saved);
@@ -190,12 +194,12 @@ after(async () => {
   });
 });
 
-async function sendRequest(method, token, body) {
+async function sendRequest(method, token, body, path = '/api/v1/tutors/me') {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const response = await fetch(`${baseUrl}/api/v1/tutors/me`, {
+  const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -203,6 +207,41 @@ async function sendRequest(method, token, body) {
 
   return { response, body: await response.json() };
 }
+
+test('real B4 HTTP integration: tutor search requires a logged-in parent', async () => {
+  const anonymous = await sendRequest('GET', undefined, undefined, '/api/v1/tutors');
+  assert.equal(anonymous.response.status, 401);
+  const tutor = await sendRequest('GET', tokens.owner, undefined, '/api/v1/tutors');
+  assert.equal(tutor.response.status, 403);
+});
+
+test('real B4 HTTP integration: parent search validates filters and returns a safe paginated response', async () => {
+  tutorProfileModel.setSearchResult([{
+    metadata: [{ totalItems: 1 }],
+    data: [{
+      userId: '65b000000000000000000001',
+      credentialStatus: 'Verified',
+      publishedProfile: {
+        fullName: 'Public Tutor', subjects: ['Mathematics'], ratingAvg: 4.8, ratingCount: 2,
+        phoneNumber: '+251900000000', serviceAddress: 'private', adminNotes: 'private',
+      },
+    }],
+  }]);
+
+  const { response, body } = await sendRequest('GET', tokens.parent, undefined, '/api/v1/tutors?subject=Mathematics&page=1&limit=5');
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    success: true,
+    data: [{
+      id: '65b000000000000000000001', credentialStatus: 'Verified',
+      fullName: 'Public Tutor', subjects: ['Mathematics'], ratingAvg: 4.8, ratingCount: 2,
+    }],
+    pagination: { page: 1, limit: 5, totalItems: 1, totalPages: 1 },
+  });
+  const invalid = await sendRequest('GET', tokens.parent, undefined, '/api/v1/tutors?sort=unknown');
+  assert.equal(invalid.response.status, 400);
+  assert.equal(invalid.body.code, 'VALIDATION_FAILED');
+});
 
 function assertErrorEnvelope(body, code, message, errors) {
   assert.deepEqual(body, {

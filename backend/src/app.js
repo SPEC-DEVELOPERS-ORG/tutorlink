@@ -25,6 +25,15 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
+  if (err?.name === "TutoringRequestError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+      ...(err.errors ? { errors: err.errors } : {}),
+    });
+  }
+
   if (err?.name === "TutorProfileError") {
     return res.status(err.statusCode ?? 500).json({
       success: false,
@@ -123,6 +132,8 @@ export const createApp = ({
   parentProfileRoutes,
   tutorProfileRoutes,
   tutorVerificationRoutes,
+  tutorVerificationAdminRoutes,
+  tutoringRequestRoutes,
   scheduledCleanupRoutes,
   authModule,
   tutorModule,
@@ -192,15 +203,23 @@ export const createApp = ({
   app.use("/api/v1/users", authModule.userAccountRoutes);
   app.use("/api/v1/parents", parentProfileRoutes);
   app.use("/api/v1/tutors", tutorProfileRoutes);
+  if (tutorVerificationAdminRoutes) {
+    app.use("/api/v1/admin/tutors", tutorVerificationAdminRoutes);
+  }
   if (administrationRoutes) {
     app.use("/api/v1/admin", administrationRoutes);
   }
-  if (tutorModule?.tutorRoutes && tutorModule?.adminTutorRoutes) {
+  if (tutorModule?.tutorRoutes) {
     app.use("/api/v1/tutors", tutorModule.tutorRoutes);
-    app.use("/api/v1/admin/tutors", tutorModule.adminTutorRoutes);
   }
   if (tutorVerificationRoutes) {
     app.use("/api/v1/tutors", tutorVerificationRoutes);
+  }
+  if (tutorModule?.adminTutorRoutes) {
+    app.use("/api/v1/admin/tutors", tutorModule.adminTutorRoutes);
+  }
+  if (tutoringRequestRoutes) {
+    app.use('/api/v1/requests', tutoringRequestRoutes);
   }
   if (scheduledCleanupRoutes) {
     app.use('/api/v1/internal/scheduled', scheduledCleanupRoutes);

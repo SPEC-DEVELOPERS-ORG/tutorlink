@@ -1,9 +1,22 @@
-export default function createTutorProfileController({ tutorProfileService }) {
+export default function createTutorProfileController({ tutorProfileService, tutorSearchService }) {
   function authenticatedUserId(request) {
     return request.auth?.userId;
   }
 
   return {
+    async search(request, response, next) {
+      try {
+        const result = await tutorSearchService.search(request.validatedTutorSearch);
+        return response.status(200).json({
+          success: true,
+          data: result.data,
+          pagination: result.pagination,
+        });
+      } catch (error) {
+        return next(error);
+      }
+    },
+
     async getOwnProfile(request, response, next) {
       try {
         const profile = await tutorProfileService.getOwnProfile(authenticatedUserId(request));
