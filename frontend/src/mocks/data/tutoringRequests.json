@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "description": "Local mock tutoring requests for standalone R2 JSON Server testing only. Not real user data.",
+    "simulated": true
+  },
+  "requests": []
+}

@@ -225,7 +225,7 @@ describe('R2 RequestSubmissionScreen', () => {
     expect(getByDisplayValue('Midterm exam preparation')).toBeTruthy();
   });
 
-  test('blocks submission when tutorId is missing', async () => {
+  test('shows safe UI preview banner and blocks submission when tutorId is missing', async () => {
     const { getByText } = render(
       <RequestSubmissionScreen
         navigation={{ goBack: jest.fn() }}
@@ -233,6 +233,7 @@ describe('R2 RequestSubmissionScreen', () => {
       />,
     );
 
+    expect(getByText(/UI Preview Mode \(no tutor selected\)/i)).toBeTruthy();
     await waitFor(() =>
       expect(
         getByText('Please select a tutor from Tutor Search before creating a request.'),

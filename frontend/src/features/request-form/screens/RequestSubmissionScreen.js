@@ -23,6 +23,11 @@ export function RequestSubmissionScreen({ navigation, route, onSubmitRequest }) 
     submit,
   } = useRequestSubmission(onSubmitRequest);
 
+  const hasTutorId = Boolean(
+    String(route?.params?.tutorId || route?.params?.initialValues?.tutorId || '').trim(),
+  );
+  const showPreviewNotice = !hasTutorId;
+
   const handleDone = () => {
     const nextRoute = route?.params?.returnTo;
     if (nextRoute && typeof navigation?.navigate === 'function') {
@@ -99,18 +104,41 @@ export function RequestSubmissionScreen({ navigation, route, onSubmitRequest }) 
   }
 
   return (
-    <TutoringRequestFormScreen
-      navigation={navigation}
-      route={route}
-      submitting={submitting}
-      submitError={submitError}
-      serverFieldErrors={serverFieldErrors}
-      onValidSubmit={submit}
-    />
+    <View style={styles.screenWrap}>
+      {showPreviewNotice ? (
+        <View style={styles.previewBanner} accessibilityRole="text">
+          <Text style={styles.previewBannerText}>
+            {t('requestSubmission.previewBanner')}
+          </Text>
+        </View>
+      ) : null}
+      <TutoringRequestFormScreen
+        navigation={navigation}
+        route={route}
+        submitting={submitting}
+        submitError={submitError}
+        serverFieldErrors={serverFieldErrors}
+        onValidSubmit={submit}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screenWrap: { flex: 1, backgroundColor: tokens.colors.background },
+  previewBanner: {
+    backgroundColor: tokens.colors.warningBg,
+    borderBottomWidth: 1,
+    borderBottomColor: tokens.colors.warning,
+    paddingHorizontal: tokens.spacing.lg,
+    paddingVertical: tokens.spacing.sm,
+  },
+  previewBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: tokens.colors.warning,
+    lineHeight: 17,
+  },
   header: { gap: 4 },
   successTitle: { fontSize: 22, fontWeight: '700', color: tokens.colors.success },
   subtitle: { fontSize: 13, color: tokens.colors.textSecondary, lineHeight: 18 },

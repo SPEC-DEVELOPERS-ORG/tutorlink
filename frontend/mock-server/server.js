@@ -7,7 +7,25 @@ const jsonServer = require('json-server');
 const PORT = Number(process.env.MOCK_SERVER_PORT || process.env.PORT || 3001);
 const HOST = process.env.MOCK_SERVER_HOST || '0.0.0.0';
 const DATA_FILE = path.resolve(__dirname, '../src/mocks/data/parentProfiles.json');
+const REQUESTS_DATA_FILE = path.resolve(__dirname, '../src/mocks/data/tutoringRequests.json');
 const ALLOWED_FIELDS = new Set(['learnerGrade', 'subjects', 'neighborhood']);
+const REQUEST_REQUIRED_STRINGS = [
+  'tutorId',
+  'learnerGradeLevel',
+  'academicNeeds',
+  'neighborhood',
+  'preferredSchedule',
+];
+const REQUEST_OPTIONAL_STRINGS = [
+  'languagePreference',
+  'tutorGenderPreference',
+  'additionalRequirements',
+];
+const REQUEST_ALLOWED_FIELDS = new Set([
+  ...REQUEST_REQUIRED_STRINGS,
+  'subjects',
+  ...REQUEST_OPTIONAL_STRINGS,
+]);
 
 const server = jsonServer.create();
 const middlewares = jsonServer.defaults({ logger: true });
@@ -21,6 +39,59 @@ function readDataFile() {
 
 function writeDataFile(data) {
   fs.writeFileSync(DATA_FILE, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+}
+
+function readRequestsFile() {
+  if (!fs.existsSync(REQUESTS_DATA_FILE)) {
+    return { meta: { simulated: true }, requests: [] };
+  }
+  return JSON.parse(fs.readFileSync(REQUESTS_DATA_FILE, 'utf8'));
+}
+
+function writeRequestsFile(data) {
+  fs.writeFileSync(REQUESTS_DATA_FILE, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+}
+
+function validateTutoringRequestBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return [{ field: 'body', message: 'A JSON object is required.' }];
+  }
+
+  const errors = [];
+  for (const field of Object.keys(body)) {
+    if (field === 'serviceAddress') {
+      errors.push({
+        field,
+        message: 'Exact service address is not permitted in the initial request.',
+      });
+      continue;
+    }
+    if (!REQUEST_ALLOWED_FIELDS.has(field)) {
+      errors.push({ field, message: 'This field is not accepted.' });
+    }
+  }
+
+  for (const field of REQUEST_REQUIRED_STRINGS) {
+    if (typeof body[field] !== 'string' || !body[field].trim()) {
+      errors.push({ field, message: 'This field is required.' });
+    }
+  }
+
+  if (
+    !Array.isArray(body.subjects) ||
+    body.subjects.length === 0 ||
+    body.subjects.some((item) => typeof item !== 'string' || !item.trim())
+  ) {
+    errors.push({ field: 'subjects', message: 'At least one subject is required.' });
+  }
+
+  for (const field of REQUEST_OPTIONAL_STRINGS) {
+    if (body[field] !== undefined && typeof body[field] !== 'string') {
+      errors.push({ field, message: 'This field must be a string.' });
+    }
+  }
+
+  return errors;
 }
 
 function getLocalLanIp() {
@@ -295,9 +366,95 @@ server.patch('/api/v1/parents/me', (req, res) => {
   return sendSuccess(res, updated);
 });
 
+// ---------------------------------------------------------------------------
+// R2 Tutoring Request Endpoints — reads/writes src/mocks/data/tutoringRequests.json
+// Follows B5 contract: POST /api/v1/requests and GET /api/v1/requests
+// ---------------------------------------------------------------------------
+server.get('/api/v1/requests', (req, res) => {
+  const store = readRequestsFile();
+  const requests = Array.isArray(store.requests) ? store.requests : [];
+  const callerId = currentMockUser?.id || initialStore.activeParentId || 'mock-parent-001';
+  const owned = requests.filter(
+    (entry) => entry.parentId === callerId || entry.tutorId === callerId,
+  );
+  return sendSuccess(res, owned);
+});
+
+server.post('/api/v1/requests', (req, res) => {
+  const errors = validateTutoringRequestBody(req.body);
+  if (errors.length > 0) {
+    return sendError(res, 400, 'VALIDATION_FAILED', 'Validation failed.', errors);
+  }
+
+  const callerId = currentMockUser?.id || initialStore.activeParentId || 'mock-parent-001';
+  const tutorId = req.body.tutorId.trim();
+
+  if (callerId === tutorId) {
+    return sendError(
+      res,
+      400,
+      'VALIDATION_FAILED',
+      'A parent cannot request tutoring from their own account.',
+    );
+  }
+
+  const store = readRequestsFile();
+  const existing = Array.isArray(store.requests) ? store.requests : [];
+  const hasPending = existing.some(
+    (entry) =>
+      entry.parentId === callerId &&
+      entry.tutorId === tutorId &&
+      entry.status === 'Pending',
+  );
+  if (hasPending) {
+    return sendError(
+      res,
+      409,
+      'DUPLICATE_RESOURCE',
+      'A pending request already exists for this tutor.',
+    );
+  }
+
+  const now = new Date().toISOString();
+  const created = {
+    id: `mock-req-${Date.now()}`,
+    parentId: callerId,
+    tutorId,
+    status: 'Pending',
+    learnerGradeLevel: req.body.learnerGradeLevel.trim(),
+    subjects: Array.from(new Set(req.body.subjects.map((s) => s.trim()).filter(Boolean))),
+    academicNeeds: req.body.academicNeeds.trim(),
+    neighborhood: req.body.neighborhood.trim(),
+    preferredSchedule: req.body.preferredSchedule.trim(),
+    createdAt: now,
+    updatedAt: now,
+    statusHistory: [
+      {
+        toStatus: 'Pending',
+        actorType: 'parent',
+        actorUserId: callerId,
+        changedAt: now,
+      },
+    ],
+  };
+
+  for (const field of REQUEST_OPTIONAL_STRINGS) {
+    if (typeof req.body[field] === 'string' && req.body[field].trim()) {
+      created[field] = req.body[field].trim();
+    }
+  }
+
+  store.requests = [created, ...existing];
+  writeRequestsFile(store);
+  return sendSuccess(res, created, 201);
+});
+
 // Optional helper for inspecting raw JSON mock data
 server.get('/mock-db', (req, res) => {
-  return res.json(readDataFile());
+  return res.json({
+    parentProfiles: readDataFile(),
+    tutoringRequests: readRequestsFile(),
+  });
 });
 
 server.listen(PORT, HOST, () => {

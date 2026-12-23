@@ -142,6 +142,7 @@ export const en = {
     },
   },
   requestSubmission: {
+    previewBanner: 'UI Preview Mode (no tutor selected): You can inspect and validate the form here, but submitting requires a real tutor selected from Tutor Search (H4).',
     successTitle: 'Request Submitted',
     successMessage: 'Your tutoring request has been sent and is waiting for the tutor to respond.',
     statusLabel: 'Status',
