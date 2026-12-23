@@ -666,6 +666,35 @@ export default function createVerificationDocumentService({
 
   async function runCleanupBatch({ now = new Date(), limit = 25 } = {}) {
     const due = dueRetentionFilter(now);
+    const unreconciled = await StorageCleanupJob.find({
+      status: 'NeedsReview',
+      lastErrorCode: 'CLEANUP_FINALIZATION_FAILED',
+    }).limit(limit).lean().exec();
+    for (const job of unreconciled) {
+      const document = await VerificationDocument.findOne({ storageKey: job.objectKey })
+        .select('_id tutorId storageState').lean().exec();
+      if (!document || document.storageState !== 'CleanupPending') continue;
+      await withDatabaseTransaction(async (session) => {
+        const finalized = await VerificationDocument.updateOne(
+          { _id: document._id, storageState: 'CleanupPending' },
+          { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
+          { session },
+        );
+        if (finalized.modifiedCount !== 1) return;
+        await AuditLog.create([{
+          actorType: 'System', action: 'VerificationDocument.Deleted',
+          targetType: 'VerificationDocument', targetId: document._id,
+          tutorId: document.tutorId, reason: job.reason, outcome: 'Success',
+          correlationId: randomUUID(),
+        }], { session });
+        await StorageCleanupJob.updateOne(
+          { _id: job._id, status: 'NeedsReview', lastErrorCode: 'CLEANUP_FINALIZATION_FAILED' },
+          { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } },
+          { session },
+        );
+      });
+      deferred += 1;
+    }
     const retentionCandidates = await VerificationDocument.find({
       storageState: 'Available',
       ...due,
