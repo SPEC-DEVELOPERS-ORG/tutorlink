@@ -126,6 +126,12 @@ export default function DashboardOverviewPage() {
       icon: AlertTriangle,
       tone: 'warning',
     },
+    {
+      label: 'Tutoring requests',
+      value: numberOrDash(pick(statistics, 'totalRequests', 'tutoringRequests', 'requestCount')),
+      detail: 'Requests recorded by the platform',
+      icon: Users,
+    },
   ];
 
   return (
