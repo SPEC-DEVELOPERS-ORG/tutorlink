@@ -143,8 +143,8 @@ Implement tutor profile operations and the business rules governing profile appr
 - Profile approval and credential verification remain separate processes.
 - Only approved profiles are eligible for tutor discovery.
 
-**Status:** Not started  
-**Evidence:** Task link, PR, commit, tests, or documentation.
+**Status:** Completed (B3 implementation)  
+**Evidence:** Tutor profile creation, revision review, document-service integration, and backend tests (224 passing) on `feature/b3-be-tutor-profile-management`. B4 discovery must filter on `approvalStatus: Approved` and use `publishedProfile`.
 
 ### Task 4 — Tutor Search, Filtering, Sorting, and Ranking
 

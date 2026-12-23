@@ -1,9 +1,9 @@
 # TutorLink — Module Integration Contract
 
-**Version:** 0.2  
-**Status:** Shared baseline aligned to the agreed B3/A3/A4 Profile Revision Integration Contract  
-**Scope:** Phase 1 Backend Module Integration  
-**Architecture:** Centralized Modular Backend  
+**Version:** 0.2
+**Status:** Shared baseline aligned to the agreed B3/A3/A4 Profile Revision Integration Contract
+**Scope:** Phase 1 Backend Module Integration
+**Architecture:** Centralized Modular Backend
 **Stack:** Node.js, Express, MongoDB, Mongoose
 
 ## 1. Purpose

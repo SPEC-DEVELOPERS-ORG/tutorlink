@@ -34,15 +34,16 @@ const parentProfileModule = createParentProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
 });
-const tutorProfileModule = createTutorProfileModule({
-  authenticate: authModule.authenticate,
-  authorizeRoles: authModule.authorizeRoles,
-});
 const tutorVerificationModule = createTutorVerificationModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
   config,
   withDatabaseTransaction,
+});
+const tutorProfileModule = createTutorProfileModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  documentService: tutorVerificationModule.service,
 });
 const app = createApp({
   isDatabaseConnected,
@@ -50,6 +51,7 @@ const app = createApp({
   authModule,
   parentProfileRoutes: parentProfileModule.routes,
   tutorProfileRoutes: tutorProfileModule.routes,
+  tutorModule: tutorProfileModule,
   tutorVerificationRoutes: tutorVerificationModule.routes,
   tutorVerificationAdminRoutes: tutorVerificationModule.adminRoutes,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,

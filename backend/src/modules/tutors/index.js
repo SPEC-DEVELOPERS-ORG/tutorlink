@@ -1,29 +1,45 @@
 import TutorProfile from './infrastructure/models/TutorProfile.js';
-import createTutorProfileService from './application/tutorProfileService.js';
-import createTutorProfileController from './presentation/tutorProfileController.js';
-import createTutorProfileRoutes from './presentation/tutorProfileRoutes.js';
+import User from '../auth/infrastructure/models/User.js';
+import AuditLog from '../administration/infrastructure/models/AuditLog.js';
+import { withDatabaseTransaction } from '../../config/database.js';
+import ProfileRevision from './infrastructure/models/ProfileRevision.js';
+import { assertTutorDocumentReviewService } from './application/ports/TutorDocumentReviewService.js';
+import MongoTutorProfileRepository from './infrastructure/repositories/MongoTutorProfileRepository.js';
+import createTutorProfileService from './application/createTutorProfileService.js';
+import createTutorRevisionController from './presentation/tutorRevisionController.js';
+import createTutorRoutes from './presentation/tutorRoutes.js';
+import createTutorProfileApiService from './application/tutorProfileService.js';
+import createTutorProfileApiController from './presentation/tutorProfileController.js';
+import createTutorProfileApiRoutes from './presentation/tutorProfileRoutes.js';
 
-export default function createTutorProfileModule({
-  authenticate,
-  authorizeRoles,
-  models = {},
-}) {
-  if (typeof authenticate !== 'function') {
-    throw new TypeError('The authentication middleware factory must be provided.');
-  }
-  if (typeof authorizeRoles !== 'function') {
-    throw new TypeError('The role authorization middleware must be provided.');
-  }
-
+export default function createTutorModule({ authenticate, authorizeRoles, documentService, transactionRunner = withDatabaseTransaction, models = {} }) {
+  assertTutorDocumentReviewService(documentService);
+  const TutorProfileModel = models.TutorProfile ?? TutorProfile;
+  const UserModel = models.User ?? User;
+  const AuditLogModel = models.AuditLog ?? AuditLog;
+  const ProfileRevisionModel = models.ProfileRevision ?? ProfileRevision;
+  const profiles = new MongoTutorProfileRepository({ TutorProfile: TutorProfileModel, ProfileRevision: ProfileRevisionModel });
   const service = createTutorProfileService({
-    TutorProfile: models.TutorProfile ?? TutorProfile,
+    profiles,
+    users: {
+      findById: (id, { session } = {}) => UserModel.findById(id).select('role fullName').session(session ?? null),
+      save: (user, { session } = {}) => user.save({ session }),
+    },
+    auditLog: AuditLogModel,
+    documents: documentService,
+    withTransaction: transactionRunner,
   });
-  const controller = createTutorProfileController({ tutorProfileService: service });
-  const routes = createTutorProfileRoutes({
+  const controller = createTutorRevisionController({ service });
+  const revisionRoutes = createTutorRoutes({ controller, authenticate, authorizeRoles });
+  const profileApiService = createTutorProfileApiService({ TutorProfile: TutorProfileModel });
+  const profileApiController = createTutorProfileApiController({ tutorProfileService: profileApiService });
+  const profileApiRoutes = createTutorProfileApiRoutes({ controller: profileApiController, authenticate, authorizeRoles });
+  return {
+    ...revisionRoutes,
+    routes: profileApiRoutes,
+    service,
     controller,
-    authenticate,
-    authorizeRoles,
-  });
-
-  return { routes, service, controller };
+    profileApiService,
+    profileApiController,
+  };
 }

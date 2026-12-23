@@ -1,5 +1,6 @@
 import VerificationDocumentError from '../domain/VerificationDocumentError.js';
 import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
 
 function notFound() {
@@ -49,6 +50,75 @@ function dueRetentionFilter(now) {
   };
 }
 
+const RETIRED_DOCUMENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+const RETENTION_HOLD_RECHECK_MS = 15 * 60_000;
+
+function fail(code, message, statusCode = 400) {
+  throw new VerificationDocumentError({ code, message, statusCode });
+}
+
+function validateTutorId(tutorId) {
+  if (!mongoose.isValidObjectId(tutorId)) {
+    fail('VALIDATION_FAILED', 'A valid tutor profile ID is required.');
+  }
+}
+
+function canonicalDocumentId(documentId, fieldPath) {
+  if (!mongoose.isValidObjectId(documentId)) {
+    fail('VALIDATION_FAILED', `${fieldPath} is invalid.`);
+  }
+  return new mongoose.Types.ObjectId(documentId).toHexString();
+}
+
+function normalizeDocumentChanges(changes) {
+  if (!Array.isArray(changes)) {
+    fail('VALIDATION_FAILED', 'documentChanges must be an array.');
+  }
+
+  const usedIds = new Set();
+  return changes.map((change, index) => {
+    if (!change || typeof change !== 'object' || Array.isArray(change)) {
+      fail('VALIDATION_FAILED', `documentChanges[${index}] must be an object.`);
+    }
+    if (!['add', 'replace', 'remove'].includes(change.operation)) {
+      fail('VALIDATION_FAILED', `documentChanges[${index}].operation is invalid.`);
+    }
+
+    const allowedFields = change.operation === 'replace'
+      ? ['operation', 'documentId', 'replacementDocumentId']
+      : ['operation', 'documentId'];
+    if (Object.keys(change).some((field) => !allowedFields.includes(field))) {
+      fail('VALIDATION_FAILED', `documentChanges[${index}] contains an unsupported field.`);
+    }
+    const documentId = canonicalDocumentId(
+      change.documentId,
+      `documentChanges[${index}].documentId`,
+    );
+    const replacementDocumentId = change.operation === 'replace'
+      ? canonicalDocumentId(
+        change.replacementDocumentId,
+        `documentChanges[${index}].replacementDocumentId`,
+      )
+      : undefined;
+    if (change.operation === 'replace' && documentId === replacementDocumentId) {
+      fail('VALIDATION_FAILED', `documentChanges[${index}] cannot replace a document with itself.`);
+    }
+
+    for (const normalizedId of [documentId, ...(change.operation === 'replace' ? [replacementDocumentId] : [])]) {
+      if (usedIds.has(normalizedId)) {
+        fail('VALIDATION_FAILED', `Document ${normalizedId} is referenced more than once in documentChanges.`);
+      }
+      usedIds.add(normalizedId);
+    }
+
+    return {
+      ...change,
+      documentId,
+      ...(change.operation === 'replace' ? { replacementDocumentId } : {}),
+    };
+  });
+}
+
 function toDocumentDto(document) {
   return {
     id: String(document._id ?? document.id),
@@ -72,8 +142,10 @@ export default function createVerificationDocumentService({
   TutorProfile,
   VerificationDocument,
   StorageCleanupJob,
+  ProfileRevision,
   DocumentRetentionHold,
   Report,
+  Review,
   AuditLog,
   storage,
   maxUploadBytes,
@@ -84,7 +156,7 @@ export default function createVerificationDocumentService({
 
   async function getTutor(userId) {
     const tutor = await TutorProfile.findOne({ userId })
-      .select('_id category')
+      .select('_id category currentRevisionId')
       .lean()
       .exec();
     if (!tutor) {
@@ -97,6 +169,20 @@ export default function createVerificationDocumentService({
     return tutor;
   }
 
+  async function getUploadCategory(tutor) {
+    if (!ProfileRevision || !tutor.currentRevisionId) return tutor.category;
+    const revision = await ProfileRevision.findOne({
+      _id: tutor.currentRevisionId,
+      tutorId: tutor._id,
+      revisionType: { $in: ['InitialSubmission', 'MaterialUpdate'] },
+      status: { $in: ['Draft', 'CorrectionRequested'] },
+    })
+      .select('proposedProfile.category')
+      .lean()
+      .exec();
+    return revision?.proposedProfile?.category ?? tutor.category;
+  }
+
   async function listOwnDocuments(userId) {
     const tutor = await getTutor(userId);
     const documents = await VerificationDocument.find({
@@ -107,6 +193,106 @@ export default function createVerificationDocumentService({
       .lean()
       .exec();
     return documents.map(toDocumentDto);
+  }
+
+  async function getTutorDocuments(tutorId, { session } = {}) {
+    validateTutorId(tutorId);
+    const documents = await VerificationDocument.find({
+      tutorId,
+      storageState: 'Available',
+    })
+      .sort({ createdAt: -1 })
+      .session(session ?? null)
+      .lean()
+      .exec();
+    return documents.map((document) => ({
+      ...toDocumentDto(document),
+      storageState: document.storageState,
+    }));
+  }
+
+  async function validatePendingDocumentChanges(tutorId, changes, { session } = {}) {
+    validateTutorId(tutorId);
+    const normalizedChanges = normalizeDocumentChanges(changes);
+    const documentIds = [...new Set(normalizedChanges.flatMap((change) =>
+      change.operation === 'replace'
+        ? [String(change.documentId), String(change.replacementDocumentId)]
+        : [String(change.documentId)],
+    ))];
+    if (!documentIds.length) return;
+
+    const documents = await VerificationDocument.find({
+      _id: { $in: documentIds },
+      tutorId,
+      storageState: 'Available',
+    })
+      .select('_id tutorId documentType status storageState')
+      .session(session ?? null)
+      .lean()
+      .exec();
+    if (documents.length !== documentIds.length) {
+      fail('DOCUMENT_NOT_AVAILABLE', 'One or more referenced documents are unavailable.', 404);
+    }
+
+    const documentsById = new Map(documents.map((document) => [String(document._id), document]));
+    for (const change of normalizedChanges) {
+      const documentId = change.operation === 'replace'
+        ? change.replacementDocumentId
+        : change.documentId;
+      if (change.operation === 'remove') continue;
+      const document = documentsById.get(String(documentId));
+      if (!['Pending', 'Verified'].includes(document.status)) {
+        fail('DOCUMENT_NOT_ELIGIBLE', 'A referenced document is not eligible for this profile revision.', 409);
+      }
+    }
+  }
+
+  async function applyApprovedDocumentChanges(tutorId, changes, { session } = {}) {
+    validateTutorId(tutorId);
+    const normalizedChanges = normalizeDocumentChanges(changes);
+    if (normalizedChanges.length && !session) {
+      fail('TRANSACTION_REQUIRED', 'Approved document changes require a MongoDB transaction.', 500);
+    }
+    await validatePendingDocumentChanges(tutorId, normalizedChanges, { session });
+
+    const retiredDocuments = normalizedChanges.flatMap((change) => {
+      if (change.operation === 'remove') {
+        return [{ documentId: change.documentId, reason: 'Removal' }];
+      }
+      if (change.operation === 'replace') {
+        return [{ documentId: change.documentId, reason: 'Replacement' }];
+      }
+      return [];
+    });
+
+    for (const { documentId, reason } of retiredDocuments) {
+      const retentionDueAt = new Date(Date.now() + RETIRED_DOCUMENT_RETENTION_MS);
+      const document = await VerificationDocument.findOneAndUpdate(
+        { _id: documentId, tutorId, storageState: 'Available' },
+        { $set: { storageState: 'CleanupPending', retentionDueAt } },
+        { new: true, session },
+      )
+        .select('+storageKey')
+        .exec();
+      if (!document?.storageKey) {
+        fail('DOCUMENT_NOT_AVAILABLE', 'A document changed while the approved revision was being applied.', 409);
+      }
+
+      const nextAttemptAt = retentionDueAt;
+      await StorageCleanupJob.updateOne(
+        { objectKey: document.storageKey },
+        {
+          $setOnInsert: {
+            objectKey: document.storageKey,
+            reason,
+            status: 'Pending',
+            attemptCount: 0,
+            nextAttemptAt,
+          },
+        },
+        { upsert: true, session },
+      );
+    }
   }
 
   async function readContent(document, actorUserId, { administrator = false } = {}) {
@@ -142,22 +328,24 @@ export default function createVerificationDocumentService({
   async function hasActiveRetentionHold(tutorId, { session } = {}) {
     const tutorQuery = inSession(TutorProfile.findById(tutorId).select('userId'), session);
     const tutor = await tutorQuery.lean().exec();
-    const reportHold = tutor && Report
-      ? await inSession(Report.exists({
-        targetType: 'user',
-        targetId: tutor.userId,
-        handlingLevel: { $gte: 2 },
-        status: { $nin: ['Resolved', 'Dismissed'] },
-        isRetentionHoldActive: true,
-      }), session)
+    const reportFilter = {
+      handlingLevel: { $gte: 2 },
+      status: { $nin: ['Resolved', 'Dismissed'] },
+      isRetentionHoldActive: true,
+    };
+    const userHold = tutor && Report
+      ? await inSession(Report.exists({ ...reportFilter, targetType: 'user', targetId: tutor.userId }), session)
+      : false;
+    const reviewIds = tutor && Review
+      ? await inSession(Review.distinct('_id', { tutorId: tutor.userId }), session).exec()
+      : [];
+    const reviewHold = reviewIds.length && Report
+      ? await inSession(Report.exists({ ...reportFilter, targetType: 'review', targetId: { $in: reviewIds } }), session)
       : false;
     const authorityHold = DocumentRetentionHold
-      ? await inSession(
-        DocumentRetentionHold.exists({ tutorId, releasedAt: { $exists: false } }),
-        session,
-      )
+      ? await inSession(DocumentRetentionHold.exists({ tutorId, releasedAt: { $exists: false } }), session)
       : false;
-    return Boolean(reportHold || authorityHold);
+    return Boolean(userHold || reviewHold || authorityHold);
   }
 
   async function bumpRetentionHoldRevision(tutorId, session) {
@@ -463,6 +651,7 @@ export default function createVerificationDocumentService({
     }
 
     let processed = 0;
+    let deferred = 0;
     while (processed < limit) {
       const claimTime = new Date();
       const claimToken = randomUUID();
@@ -477,8 +666,9 @@ export default function createVerificationDocumentService({
       ).exec();
       if (!job) break;
       const claim = { _id: job._id, status: 'Processing', claimToken };
+      let document;
       try {
-        const document = await VerificationDocument.findOne({ storageKey: job.objectKey })
+        document = await VerificationDocument.findOne({ storageKey: job.objectKey })
           .select('tutorId status uploadedAt decidedAt retentionDueAt').lean().exec();
         if (document && await hasActiveRetentionHold(document.tutorId)) {
           await StorageCleanupJob.updateOne(
@@ -487,17 +677,22 @@ export default function createVerificationDocumentService({
               $set: {
                 status: 'Pending',
                 nextAttemptAt: new Date(now.getTime() + 24 * 60 * 60_000),
+                lastErrorCode: 'RETENTION_HOLD_ACTIVE',
                 claimToken: null,
                 claimExpiresAt: null,
               },
             },
           );
+          deferred += 1;
           processed += 1;
           continue;
         }
         if (document) {
           const authorized = await withDatabaseTransaction(async (session) => {
-            if (!await StorageCleanupJob.exists(claim).session(session)) return false;
+            const claimQuery = typeof StorageCleanupJob.exists === 'function'
+              ? inSession(StorageCleanupJob.exists(claim), session)
+              : null;
+            if (claimQuery && !await claimQuery) return false;
             const currentQuery = VerificationDocument.findOne({ storageKey: job.objectKey })
               .select('tutorId status uploadedAt decidedAt retentionDueAt +retentionDeletionStartedAt +retentionHoldRevision');
             const current = await inSession(currentQuery, session).lean().exec();
@@ -516,7 +711,7 @@ export default function createVerificationDocumentService({
             const matched = await VerificationDocument.updateOne(filter, {
               $set: { retentionDeletionStartedAt: claimTime },
             }, { session });
-            return matched.matchedCount > 0;
+            return (matched.matchedCount ?? matched.modifiedCount ?? 0) > 0;
           });
           if (!authorized) {
             const deadline = documentRetentionDeadline(document);
@@ -528,17 +723,12 @@ export default function createVerificationDocumentService({
                 claimExpiresAt: null,
               },
             });
+            deferred += 1;
             processed += 1;
             continue;
           }
         }
         await storage.delete({ objectKey: job.objectKey });
-        await VerificationDocument.updateOne(
-          { storageKey: job.objectKey },
-          { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
-        );
-        await StorageCleanupJob.updateOne(claim,
-          { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } });
       } catch {
         const attemptCount = job.attemptCount + 1;
         const terminal = attemptCount >= 8;
@@ -548,11 +738,47 @@ export default function createVerificationDocumentService({
             nextAttemptAt: new Date(Date.now() + delayMs), lastErrorCode: 'STORAGE_DELETE_FAILED', claimToken: null, claimExpiresAt: null },
         });
         if (terminal) console.error('Document storage cleanup requires operator review.');
+        processed += 1;
+        continue;
+      }
+      try {
+        if (typeof withDatabaseTransaction !== 'function') {
+          throw new Error('A database transaction is required to finalize document cleanup.');
+        }
+        await withDatabaseTransaction(async (session) => {
+          if (document) {
+            const documentResult = await VerificationDocument.updateOne(
+              { storageKey: job.objectKey, storageState: 'CleanupPending' },
+              { $set: { storageState: 'Deleted', storageKey: null, deletedAt: now } },
+              { session },
+            );
+            if (documentResult.modifiedCount !== 1) {
+              throw new Error('The deleted document metadata could not be finalized.');
+            }
+          }
+          const jobResult = await StorageCleanupJob.updateOne(
+            claim,
+            { $set: { status: 'Completed', claimToken: null, claimExpiresAt: null } },
+            { session },
+          );
+          if (jobResult.modifiedCount !== 1) {
+            throw new Error('The cleanup job claim changed before completion.');
+          }
+        });
+      } catch {
+        const attemptCount = job.attemptCount + 1;
+        const terminal = attemptCount >= 8;
+        const delayMs = Math.min(2 ** attemptCount * 60_000, 24 * 60 * 60_000);
+        await StorageCleanupJob.updateOne(claim, {
+          $set: { status: terminal ? 'NeedsReview' : 'Pending', attemptCount,
+            nextAttemptAt: new Date(Date.now() + delayMs), lastErrorCode: 'CLEANUP_FINALIZATION_FAILED', claimToken: null, claimExpiresAt: null },
+        });
+        if (terminal) console.error('Document storage cleanup requires operator review.');
       }
       processed += 1;
     }
     const needsReview = await StorageCleanupJob.countDocuments({ status: 'NeedsReview' });
-    return { reconciled: stale.length, retentionQueued, processed, needsReview };
+    return { reconciled: stale.length, retentionQueued, processed, deferred, needsReview };
   }
 
   async function uploadOwnDocument(userId, { file, documentType }) {
@@ -561,7 +787,7 @@ export default function createVerificationDocumentService({
     const fileMetadata = validateDocumentUpload({
       file,
       documentType,
-      category: tutor.category,
+      category: await getUploadCategory(tutor),
       maxBytes: maxUploadBytes,
     });
 
@@ -602,6 +828,9 @@ export default function createVerificationDocumentService({
     isConfigured,
     listOwnDocuments,
     uploadOwnDocument,
+    getTutorDocuments,
+    validatePendingDocumentChanges,
+    applyApprovedDocumentChanges,
     getOwnDocumentContent,
     getTutorDocumentContent,
     placeLawfulRetentionHold,
