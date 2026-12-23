@@ -192,6 +192,7 @@ function document(id, tutor = tutorId, overrides = {}) {
     contentType: 'application/pdf',
     sizeBytes: 2048,
     uploadedAt: new Date('2026-01-02T00:00:00.000Z'),
+    retentionDueAt: new Date('2027-01-01T00:00:00.000Z'),
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };
@@ -211,6 +212,33 @@ test('getTutorDocuments returns only available, safe metadata and forwards the M
   assert.equal(result[0].storageState, 'Available');
   assert.equal('storageKey' in result[0], false);
   assert.deepEqual(context.sessions, [session]);
+});
+
+test('expired unheld documents are excluded from profile support and cannot be referenced', async () => {
+  const expiredDocument = document(oldDocumentId, tutorId, {
+    retentionDueAt: new Date('2026-01-01T00:00:00.000Z'),
+  });
+  const context = setup([expiredDocument]);
+
+  assert.deepEqual(await context.service.getTutorDocuments(tutorId), []);
+  await assert.rejects(
+    context.service.validatePendingDocumentChanges(tutorId, [
+      { operation: 'add', documentId: oldDocumentId },
+    ]),
+    { code: 'DOCUMENT_NOT_ELIGIBLE', statusCode: 409 },
+  );
+});
+
+test('active retention holds preserve expired documents for profile review', async () => {
+  const expiredDocument = document(oldDocumentId, tutorId, {
+    retentionDueAt: new Date('2026-01-01T00:00:00.000Z'),
+  });
+  const context = setup([expiredDocument], { activeUserHold: true });
+
+  assert.equal((await context.service.getTutorDocuments(tutorId)).length, 1);
+  await context.service.validatePendingDocumentChanges(tutorId, [
+    { operation: 'add', documentId: oldDocumentId },
+  ]);
 });
 
 test('validatePendingDocumentChanges rejects documents that are not available to the tutor', async () => {

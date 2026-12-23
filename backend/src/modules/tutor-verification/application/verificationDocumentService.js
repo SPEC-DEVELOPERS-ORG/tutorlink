@@ -205,10 +205,14 @@ export default function createVerificationDocumentService({
       .session(session ?? null)
       .lean()
       .exec();
-    return documents.map((document) => ({
-      ...toDocumentDto(document),
-      storageState: document.storageState,
-    }));
+    const hasExpiredDocuments = documents.some((document) => isExpiredForProfileReview(document));
+    const retentionHoldActive = hasExpiredDocuments && await hasActiveRetentionHold(tutorId, { session });
+    return documents
+      .filter((document) => !isExpiredForProfileReview(document) || retentionHoldActive)
+      .map((document) => ({
+        ...toDocumentDto(document),
+        storageState: document.storageState,
+      }));
   }
 
   async function validatePendingDocumentChanges(tutorId, changes, { session } = {}) {
@@ -226,7 +230,7 @@ export default function createVerificationDocumentService({
       tutorId,
       storageState: 'Available',
     })
-      .select('_id tutorId documentType status storageState')
+      .select('_id tutorId documentType status storageState uploadedAt decidedAt retentionDueAt')
       .session(session ?? null)
       .lean()
       .exec();
@@ -235,6 +239,8 @@ export default function createVerificationDocumentService({
     }
 
     const documentsById = new Map(documents.map((document) => [String(document._id), document]));
+    const hasExpiredDocuments = documents.some((document) => isExpiredForProfileReview(document));
+    const retentionHoldActive = hasExpiredDocuments && await hasActiveRetentionHold(tutorId, { session });
     for (const change of normalizedChanges) {
       const documentId = change.operation === 'replace'
         ? change.replacementDocumentId
@@ -243,6 +249,9 @@ export default function createVerificationDocumentService({
       const document = documentsById.get(String(documentId));
       if (!['Pending', 'Verified'].includes(document.status)) {
         fail('DOCUMENT_NOT_ELIGIBLE', 'A referenced document is not eligible for this profile revision.', 409);
+      }
+      if (isExpiredForProfileReview(document) && !retentionHoldActive) {
+        fail('DOCUMENT_NOT_ELIGIBLE', 'An expired document cannot support this profile revision.', 409);
       }
     }
   }
@@ -367,6 +376,14 @@ export default function createVerificationDocumentService({
       return new Date(document.decidedAt.getTime() + documentRetentionMs);
     }
     return null;
+  }
+
+  function isExpiredForProfileReview(document, now = new Date()) {
+    if (document.retentionDueAt) return document.retentionDueAt <= now;
+    if (['Verified', 'Rejected'].includes(document.status) && document.decidedAt) {
+      return new Date(document.decidedAt.getTime() + documentRetentionMs) <= now;
+    }
+    return false;
   }
 
   async function getOwnDocumentContent(userId, documentId) {
