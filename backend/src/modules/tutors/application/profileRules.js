@@ -1,6 +1,10 @@
 import TutorProfileError from '../domain/TutorProfileError.js';
 import { tutorProfileAvailabilityFields, tutorProfileRateFields } from '../domain/tutorProfileFields.js';
-import { tutorCategories } from '../domain/tutorProfileValues.js';
+import {
+  availabilityTimePattern,
+  daysOfWeek,
+  tutorCategories,
+} from '../domain/tutorProfileValues.js';
 
 export const materialFields = Object.freeze([
   'category', 'education', 'institution', 'picture', 'fullName',
@@ -65,6 +69,29 @@ export function validateProfileInput(input, { partial = false } = {}) {
         } else if (typeof value !== 'string') {
           errors.push({ field: `${prefix}.${field}`, message: 'This field must be a string.' });
         }
+      }
+
+      for (const field of tutorProfileAvailabilityFields) {
+        if (window[field] === undefined) {
+          errors.push({ field: `${prefix}.${field}`, message: 'This field is required.' });
+        }
+      }
+      if (typeof window.dayOfWeek === 'string' && !daysOfWeek.includes(window.dayOfWeek)) {
+        errors.push({ field: `${prefix}.dayOfWeek`, message: 'Must be a valid day of the week.' });
+      }
+      for (const field of ['startTime', 'endTime']) {
+        if (typeof window[field] === 'string' && !availabilityTimePattern.test(window[field])) {
+          errors.push({ field: `${prefix}.${field}`, message: 'Must use HH:mm format.' });
+        }
+      }
+      if (
+        typeof window.startTime === 'string' &&
+        typeof window.endTime === 'string' &&
+        availabilityTimePattern.test(window.startTime) &&
+        availabilityTimePattern.test(window.endTime) &&
+        window.endTime <= window.startTime
+      ) {
+        errors.push({ field: `${prefix}.endTime`, message: 'Must be later than startTime.' });
       }
     });
     if (errors.length) {

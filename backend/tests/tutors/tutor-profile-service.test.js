@@ -137,6 +137,22 @@ test('PATCH rejects non-numeric rate amounts and unsupported nested public field
   assert.equal(context.profile.publishedProfile.rates.amount, 100);
 });
 
+test('PATCH rejects invalid availability windows with field-level errors', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, save: async () => {} } });
+  for (const [window, expectedField] of [
+    [{ dayOfWeek: 'Monday', startTime: '09:00' }, 'availability[0].endTime'],
+    [{ dayOfWeek: 'Funday', startTime: '09:00', endTime: '10:00' }, 'availability[0].dayOfWeek'],
+    [{ dayOfWeek: 'Monday', startTime: '9:00', endTime: '10:00' }, 'availability[0].startTime'],
+    [{ dayOfWeek: 'Monday', startTime: '10:00', endTime: '10:00' }, 'availability[0].endTime'],
+  ]) {
+    await assert.rejects(
+      context.service.update(context.userId, { availability: [window] }),
+      (error) => error.code === 'VALIDATION_FAILED' && error.errors.some((entry) => entry.field === expectedField),
+    );
+  }
+  assert.deepEqual(context.profile.publishedProfile.availability, valid.availability);
+});
+
 test('name changes remain pending until approval, then update User and published snapshot', async () => {
   const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
   const revision = await context.service.update(context.userId, { fullName: 'New Name' });
