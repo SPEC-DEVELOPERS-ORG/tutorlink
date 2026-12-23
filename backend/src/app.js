@@ -34,6 +34,15 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
+  if (err?.name === "ReviewError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+      ...(err.errors ? { errors: err.errors } : {}),
+    });
+  }
+
   if (err?.name === "TutorProfileError") {
     return res.status(err.statusCode ?? 500).json({
       success: false,
@@ -126,6 +135,8 @@ export const createApp = ({
   tutorVerificationRoutes,
   tutorVerificationAdminRoutes,
   tutoringRequestRoutes,
+  reviewRoutes,
+  tutorReviewRoutes,
   scheduledCleanupRoutes,
   authModule,
   tutorModule,
@@ -209,6 +220,8 @@ export const createApp = ({
   if (tutoringRequestRoutes) {
     app.use('/api/v1/requests', tutoringRequestRoutes);
   }
+  if (reviewRoutes) app.use('/api/v1/reviews', reviewRoutes);
+  if (tutorReviewRoutes) app.use('/api/v1/tutors', tutorReviewRoutes);
   if (scheduledCleanupRoutes) {
     app.use('/api/v1/internal/scheduled', scheduledCleanupRoutes);
   }
