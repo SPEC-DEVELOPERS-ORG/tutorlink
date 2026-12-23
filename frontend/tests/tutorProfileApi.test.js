@@ -2,7 +2,7 @@ jest.mock('../src/services/apiClient', () => ({
   apiRequest: jest.fn(async () => ({ success: true })),
 }));
 
-import { tutorProfileApi } from '../src/features/tutor-profile/services/tutorProfileApi';
+import { toTutorProfileDto, tutorProfileApi } from '../src/features/tutor-profile/services/tutorProfileApi';
 
 describe('Tutor profile document API', () => {
   test('appends a browser File when web document metadata includes file', async () => {
@@ -15,7 +15,26 @@ describe('Tutor profile document API', () => {
       'Certificate',
     );
 
-    expect(FormData).toBeDefined();
+    const [path, options] = apiRequest.mock.calls[0];
+    expect(path).toBe('/tutors/me/documents');
+    expect(options).toMatchObject({ method: 'POST' });
+    expect(options.body).toBeInstanceOf(FormData);
+    expect(options.body.get('documentType')).toBe('Certificate');
+    expect(options.body.get('file')).toBe(file);
+  });
+
+  test('maps tutor form fields to the backend profile DTO', () => {
+    expect(toTutorProfileDto({
+      category: 'UniversityGraduate', education: 'BSc', institution: 'Jimma University',
+      experienceYears: '2', bio: 'A tutor bio of sufficient length.', subjects: ['Math'],
+      gradeLevels: ['Grade 9-10'], languages: ['English'], neighborhood: 'Jiren',
+      availability: ['Weekends'], hourlyRateEtb: '250',
+    })).toMatchObject({
+      education: 'BSc', institution: 'Jimma University', experienceYears: 2,
+      description: 'A tutor bio of sufficient length.', serviceAreas: ['Jiren'],
+      rates: { amount: 250, pricingUnit: 'hour', currency: 'ETB' },
+      availability: expect.arrayContaining([expect.objectContaining({ dayOfWeek: 'Saturday' })]),
+    });
   });
 
   test('exports profile, submission, status, and document operations', () => {

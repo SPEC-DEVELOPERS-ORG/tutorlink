@@ -1,5 +1,5 @@
 import { NavigationContainer } from '@react-navigation/native';
-import { Text, View } from 'react-native';
+import { Text } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { LoadingState } from '../components/LoadingState';
 import { AppButton } from '../components/AppButton';
@@ -14,15 +14,15 @@ export function RootNavigator() {
 
   if (isRestoring) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
+      <ScreenContainer scroll={false} topSafeArea>
         <LoadingState message="Restoring your TutorLink session..." />
-      </View>
+      </ScreenContainer>
     );
   }
 
   if (!isAuthenticated && restoreError) {
     return (
-      <ScreenContainer>
+      <ScreenContainer topSafeArea>
         <Text style={{ fontSize: 20, fontWeight: '700' }}>Session status unavailable</Text>
         <Text>{restoreError.message || 'TutorLink could not check your saved session.'}</Text>
         <AppButton title="Retry" onPress={() => void refreshUser()} />
@@ -37,7 +37,7 @@ export function RootNavigator() {
       ) : !isAuthenticated ? (
         <AuthNavigator />
       ) : user?.role === 'admin' ? (
-        <ScreenContainer>
+        <ScreenContainer topSafeArea>
           <Text style={{ fontSize: 22, fontWeight: '700' }}>Administrator dashboard</Text>
           <Text>Administrator accounts use the TutorLink web dashboard and cannot use the mobile app.</Text>
           <AppButton title="Sign out" variant="danger" onPress={() => void logout()} />
@@ -47,7 +47,7 @@ export function RootNavigator() {
       ) : user?.role === 'tutor' ? (
         <TutorNavigator />
       ) : (
-        <ScreenContainer>
+        <ScreenContainer topSafeArea>
           <Text>Your account role could not be identified.</Text>
           <AppButton title="Sign out" variant="danger" onPress={() => void logout()} />
         </ScreenContainer>

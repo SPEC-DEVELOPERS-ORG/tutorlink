@@ -7,13 +7,13 @@ import { AppSelect } from '../../../components/AppSelect';
 import { ChipSelector } from '../../../components/ChipSelector';
 import { AppButton } from '../../../components/AppButton';
 import { LoadingState } from '../../../components/LoadingState';
-import { tutorProfileApi } from '../services/tutorProfileApi';
+import { toTutorProfileDto, toTutorProfileForm, tutorProfileApi } from '../services/tutorProfileApi';
 import { validateTutorProfile } from '../../../utils/validators';
 import { JIMMA_NEIGHBORHOODS, SUBJECTS, GRADE_LEVELS, LANGUAGES, SCHEDULES, TUTOR_CATEGORIES } from '../../../config/constants';
 import { useAuth } from '../../../context/AuthContext';
 import { authStorage } from '../../../services/authStorage';
 
-const blank = { category: '', neighborhood: '', subjects: [], gradeLevels: [], languages: [], availability: [], hourlyRateEtb: '', education: '', experienceYears: '', bio: '' };
+const blank = { category: '', neighborhood: '', subjects: [], gradeLevels: [], languages: [], availability: [], hourlyRateEtb: '', education: '', institution: '', experienceYears: '', bio: '' };
 
 export function TutorProfileFormScreen({ navigation }) {
   const { user, pendingTutorCategory, clearPendingTutorCategory } = useAuth();
@@ -25,7 +25,7 @@ export function TutorProfileFormScreen({ navigation }) {
   const [profileExists, setProfileExists] = useState(false);
   const [profileResolved, setProfileResolved] = useState(false);
   const requestGeneration = useRef(0);
-  const ownerToken = useRef(null);
+  const ownerGeneration = useRef(null);
   const operationGeneration = useRef(0);
   const set = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -35,27 +35,22 @@ export function TutorProfileFormScreen({ navigation }) {
   const loadProfile = useCallback(async () => {
     const generation = ++operationGeneration.current;
     const token = await authStorage.getAccessToken();
+    const sessionGeneration = authStorage.getSessionGeneration();
     if (operationGeneration.current !== generation) return;
-    if (ownerToken.current && ownerToken.current !== token) {
+    if (ownerGeneration.current !== null && ownerGeneration.current !== sessionGeneration) {
       setForm({ ...blank, category: pendingTutorCategory || '' });
       setProfileExists(false);
       setProfileResolved(false);
     }
-    ownerToken.current = token;
-    tutorProfileApi.get(token)
+    ownerGeneration.current = sessionGeneration;
+    tutorProfileApi.get(token, sessionGeneration)
       .then(async (data) => {
         if (operationGeneration.current !== generation) return;
-        if (await authStorage.getAccessToken() !== token) return;
+        if (!authStorage.isSessionGeneration(sessionGeneration)) return;
         if (data) {
           setProfileExists(true);
           setProfileResolved(true);
-          setForm((current) => ({
-            ...current,
-            ...data,
-            category: data.category || current.category || pendingTutorCategory || '',
-            hourlyRateEtb: String(data.hourlyRateEtb ?? data.rates?.amount ?? ''),
-            experienceYears: String(data.experienceYears ?? ''),
-          }));
+          setForm((current) => ({ ...current, ...toTutorProfileForm(data), category: data.category || current.category || pendingTutorCategory || '' }));
         } else {
           setProfileExists(false);
           setProfileResolved(true);
@@ -63,6 +58,12 @@ export function TutorProfileFormScreen({ navigation }) {
       })
       .catch((e) => {
         if (operationGeneration.current !== generation) return;
+        if (e.code === 'PROFILE_NOT_FOUND') {
+          setProfileExists(false);
+          setProfileResolved(true);
+          setMessage('');
+          return;
+        }
         setProfileResolved(false);
         setMessage(e.isEndpointUnavailable
           ? 'Tutor profile service is unavailable.'
@@ -85,28 +86,32 @@ export function TutorProfileFormScreen({ navigation }) {
     setSaving(true);
     try {
       const initiatingToken = await authStorage.getAccessToken();
-      if (!ownerToken.current) ownerToken.current = initiatingToken;
-      if (ownerToken.current !== initiatingToken) {
+      const initiatingGeneration = authStorage.getSessionGeneration();
+      if (ownerGeneration.current === null) ownerGeneration.current = initiatingGeneration;
+      if (ownerGeneration.current !== initiatingGeneration) {
         setMessage('Your tutor session changed. Reopen this profile before saving.');
         return;
       }
       const payload = {
-        ...form,
-        hourlyRateEtb: Number(form.hourlyRateEtb),
-        experienceYears: Number(form.experienceYears),
+        ...toTutorProfileDto(form),
       };
       let hasProfile = profileExists;
       if (!profileResolved) {
-        const current = await tutorProfileApi.get(initiatingToken);
-        hasProfile = Boolean(current);
+        try {
+          const current = await tutorProfileApi.get(initiatingToken, initiatingGeneration);
+          hasProfile = Boolean(current);
+        } catch (error) {
+          if (error.code !== 'PROFILE_NOT_FOUND') throw error;
+          hasProfile = false;
+        }
         setProfileExists(hasProfile);
         setProfileResolved(true);
       }
-      if (ownerToken.current !== initiatingToken || await authStorage.getAccessToken() !== initiatingToken) {
+      if (ownerGeneration.current !== initiatingGeneration || !authStorage.isSessionGeneration(initiatingGeneration)) {
         throw new Error('Your tutor session changed. Reopen this profile before saving.');
       }
-      if (hasProfile) await tutorProfileApi.update(payload, initiatingToken);
-      else await tutorProfileApi.create(payload, initiatingToken);
+      if (hasProfile) await tutorProfileApi.update(payload, initiatingToken, initiatingGeneration);
+      else await tutorProfileApi.create(payload, initiatingToken, initiatingGeneration);
       setProfileExists(true);
       setProfileResolved(true);
       clearPendingTutorCategory();
@@ -132,6 +137,7 @@ export function TutorProfileFormScreen({ navigation }) {
     <ChipSelector label="Languages" options={LANGUAGES} selected={form.languages} onChange={(v) => set('languages', v)} error={errors.languages} />
     <ChipSelector label="Availability" options={SCHEDULES} selected={form.availability} onChange={(v) => set('availability', v)} error={errors.availability} />
     <AppInput label="Education / qualification" value={form.education} onChangeText={(v) => set('education', v)} error={errors.education} />
+    <AppInput label="Institution" value={form.institution} onChangeText={(v) => set('institution', v)} error={errors.institution} />
     <AppInput label="Years of experience" keyboardType="numeric" value={form.experienceYears} onChangeText={(v) => set('experienceYears', v)} error={errors.experienceYears} />
     <AppInput label="Hourly rate (ETB)" keyboardType="numeric" value={form.hourlyRateEtb} onChangeText={(v) => set('hourlyRateEtb', v)} error={errors.hourlyRateEtb} />
     <AppInput label="About your teaching" multiline value={form.bio} onChangeText={(v) => set('bio', v)} error={errors.bio} />

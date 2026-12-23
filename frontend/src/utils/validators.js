@@ -102,6 +102,7 @@ export function validateTutorProfile(input) {
   if ((input.education || '').trim().length < 3) {
     errors.education = 'Enter your education qualification.';
   }
+  if (!(input.institution || '').trim()) errors.institution = 'Enter your school or institution.';
   const years = Number(input.experienceYears);
   if (!Number.isFinite(years) || years < 0 || years > 60) {
     errors.experienceYears = 'Enter valid years of experience (0-60).';

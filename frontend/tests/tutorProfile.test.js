@@ -5,7 +5,7 @@ describe('validateTutorProfile', () => {
     category: 'UniversityGraduate',
     neighborhood: 'Jiren', subjects: ['Mathematics'], gradeLevels: ['Grade 9-10'],
     languages: ['English'], availability: ['Weekends'], hourlyRateEtb: '250',
-    education: 'Bachelor degree', experienceYears: '2', bio: 'I help learners build confidence.',
+    education: 'Bachelor degree', institution: 'Jimma University', experienceYears: '2', bio: 'I help learners build confidence.',
   };
 
   it('accepts a complete profile', () => {

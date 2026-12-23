@@ -73,7 +73,7 @@ export function ChangePasswordScreen({ navigation, mandatoryChange = false, onCo
           isPassword
           value={newPassword}
           error={errors.newPassword}
-          onChangeText={(value) => { setNewPassword(value); setErrors((current) => ({ ...current, newPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+          onChangeText={(value) => { setNewPassword(value); setErrors((current) => ({ ...current, newPassword: undefined, confirmPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
         /> : null}
         {!passwordChangeComplete ? <AppInput
           label="Confirm New Password"

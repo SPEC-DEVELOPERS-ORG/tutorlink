@@ -55,6 +55,7 @@ describe('H2 parent and tutor authentication flows', () => {
       availability: [],
       hourlyRateEtb: '',
       education: '',
+      institution: '',
       experienceYears: '',
       bio: '',
     });
