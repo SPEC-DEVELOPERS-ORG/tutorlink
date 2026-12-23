@@ -291,6 +291,19 @@ export default function createVerificationDocumentService({
     }
   }
 
+  async function scheduleRetentionAfterRevisionRejection(tutorId, documentIds, { decidedAt, session } = {}) {
+    validateTutorId(tutorId);
+    const dueAt = retentionDeadline(decidedAt);
+    const ids = [...new Set(documentIds.map((id, index) => canonicalDocumentId(id, `documentIds[${index}]`)))];
+    if (!ids.length) return;
+    if (!session) fail('TRANSACTION_REQUIRED', 'Rejected document retention requires a MongoDB transaction.', 500);
+    await VerificationDocument.updateMany(
+      { _id: { $in: ids }, tutorId, status: 'Pending', storageState: 'Available' },
+      { $set: { retentionDueAt: dueAt } },
+      { session },
+    );
+  }
+
   async function applyApprovedDocumentChanges(tutorId, changes, { session } = {}) {
     validateTutorId(tutorId);
     const normalizedChanges = normalizeDocumentChanges(changes);
@@ -900,6 +913,7 @@ export default function createVerificationDocumentService({
     getTutorDocuments,
     validatePendingDocumentChanges,
     markDocumentsSubmitted,
+    scheduleRetentionAfterRevisionRejection,
     applyApprovedDocumentChanges,
     getOwnDocumentContent,
     getTutorDocumentContent,
