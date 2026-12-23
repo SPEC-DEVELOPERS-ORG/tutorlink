@@ -6,7 +6,7 @@ import ProfileRevision from './infrastructure/models/ProfileRevision.js';
 import { assertTutorDocumentReviewService } from './application/ports/TutorDocumentReviewService.js';
 import MongoTutorProfileRepository from './infrastructure/repositories/MongoTutorProfileRepository.js';
 import createTutorProfileService from './application/createTutorProfileService.js';
-import createTutorProfileController from './presentation/TutorProfileController.js';
+import createTutorRevisionController from './presentation/tutorRevisionController.js';
 import createTutorRoutes from './presentation/tutorRoutes.js';
 import createTutorProfileApiService from './application/tutorProfileService.js';
 import createTutorProfileApiController from './presentation/tutorProfileController.js';
@@ -29,7 +29,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     documents: documentService,
     withTransaction: transactionRunner,
   });
-  const controller = createTutorProfileController({ service });
+  const controller = createTutorRevisionController({ service });
   const revisionRoutes = createTutorRoutes({ controller, authenticate, authorizeRoles });
   const profileApiService = createTutorProfileApiService({ TutorProfile: TutorProfileModel });
   const profileApiController = createTutorProfileApiController({ tutorProfileService: profileApiService });
