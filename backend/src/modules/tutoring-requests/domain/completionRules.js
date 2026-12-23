@@ -5,7 +5,7 @@ export function canStartCompletion(status) {
 }
 
 export function canDecideCompletion({ status, completionPendingBy, userId }) {
-  return status === 'Completion Pending' &&
+  return status === 'Completion Pending' && completionPendingBy != null &&
     String(completionPendingBy) !== String(userId);
 }
 

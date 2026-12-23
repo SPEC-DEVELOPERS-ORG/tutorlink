@@ -30,6 +30,11 @@ test('only the other party may confirm or reject a pending completion', () => {
     completionPendingBy: 'parent-1',
     userId: 'tutor-1',
   }), false);
+  assert.equal(canDecideCompletion({
+    status: 'Completion Pending',
+    completionPendingBy: undefined,
+    userId: 'tutor-1',
+  }), false);
 });
 
 test('automatic completion becomes eligible after seven full days, not before', () => {
