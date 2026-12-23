@@ -10,6 +10,20 @@ function notFound() {
   });
 }
 
+function retentionDeletionInProgress() {
+  return new VerificationDocumentError({
+    code: 'RETENTION_DELETION_IN_PROGRESS',
+    message: 'A retention deletion has already started for this tutor.',
+    statusCode: 409,
+  });
+}
+
+function inSession(query, session) {
+  return session && typeof query?.session === 'function'
+    ? query.session(session)
+    : query;
+}
+
 const documentRetentionMs = 30 * 24 * 60 * 60_000;
 
 function retentionDeadline(eventAt = new Date()) {
@@ -125,21 +139,34 @@ export default function createVerificationDocumentService({
     });
   }
 
-  async function hasActiveRetentionHold(tutorId) {
-    const tutor = await TutorProfile.findById(tutorId).select('userId').lean().exec();
+  async function hasActiveRetentionHold(tutorId, { session } = {}) {
+    const tutorQuery = inSession(TutorProfile.findById(tutorId).select('userId'), session);
+    const tutor = await tutorQuery.lean().exec();
     const reportHold = tutor && Report
-      ? await Report.exists({
+      ? await inSession(Report.exists({
         targetType: 'user',
         targetId: tutor.userId,
         handlingLevel: { $gte: 2 },
         status: { $nin: ['Resolved', 'Dismissed'] },
         isRetentionHoldActive: true,
-      })
+      }), session)
       : false;
     const authorityHold = DocumentRetentionHold
-      ? await DocumentRetentionHold.exists({ tutorId, releasedAt: { $exists: false } })
+      ? await inSession(
+        DocumentRetentionHold.exists({ tutorId, releasedAt: { $exists: false } }),
+        session,
+      )
       : false;
     return Boolean(reportHold || authorityHold);
+  }
+
+  async function bumpRetentionHoldRevision(tutorId, session) {
+    // Sharing document writes forces hold changes and deletion-boundary transactions to serialize.
+    await VerificationDocument.updateMany(
+      { tutorId, storageState: { $ne: 'Deleted' } },
+      { $inc: { retentionHoldRevision: 1 } },
+      { session },
+    );
   }
 
   function documentRetentionDeadline(document) {
@@ -218,6 +245,16 @@ export default function createVerificationDocumentService({
       throw new TypeError('A lawful hold model, authority reference, and reason are required.');
     }
     return mutateLawfulRetentionHold('PLACED', actorUserId, async (session) => {
+      const startedDeletion = await inSession(
+        VerificationDocument.exists({
+          tutorId,
+          storageState: { $ne: 'Deleted' },
+          retentionDeletionStartedAt: { $exists: true },
+        }),
+        session,
+      );
+      if (startedDeletion) throw retentionDeletionInProgress();
+      await bumpRetentionHoldRevision(tutorId, session);
       const [hold] = await DocumentRetentionHold.create([{
         tutorId,
         kind: 'LawfulAuthority',
@@ -238,6 +275,7 @@ export default function createVerificationDocumentService({
         { new: true, session },
       ).exec();
       if (!hold) throw notFound();
+      await bumpRetentionHoldRevision(hold.tutorId, session);
       return hold;
     });
   }
@@ -457,16 +495,27 @@ export default function createVerificationDocumentService({
           processed += 1;
           continue;
         }
-        if (job.reason === 'Retention' && document) {
-          // Commit the deletion boundary before touching storage. Once crossed, a retry
-          // may be finishing a deletion that storage already performed.
+        if (document) {
           const authorized = await withDatabaseTransaction(async (session) => {
             if (!await StorageCleanupJob.exists(claim).session(session)) return false;
-            const matched = await VerificationDocument.updateOne(
-              { _id: document._id, storageKey: job.objectKey, storageState: 'CleanupPending', ...due },
-              { $min: { retentionDeletionStartedAt: claimTime } },
-              { session },
-            );
+            const currentQuery = VerificationDocument.findOne({ storageKey: job.objectKey })
+              .select('tutorId status uploadedAt decidedAt retentionDueAt +retentionDeletionStartedAt +retentionHoldRevision');
+            const current = await inSession(currentQuery, session).lean().exec();
+            if (!current) return true;
+            if (current.retentionDeletionStartedAt) return true;
+            if (await hasActiveRetentionHold(current.tutorId, { session })) return false;
+
+            const filter = {
+              _id: current._id,
+              storageKey: job.objectKey,
+              storageState: 'CleanupPending',
+              retentionDeletionStartedAt: { $exists: false },
+              retentionHoldRevision: current.retentionHoldRevision ?? null,
+              ...(job.reason === 'Retention' ? due : {}),
+            };
+            const matched = await VerificationDocument.updateOne(filter, {
+              $set: { retentionDeletionStartedAt: claimTime },
+            }, { session });
             return matched.matchedCount > 0;
           });
           if (!authorized) {
