@@ -86,6 +86,18 @@ test('creation rejects missing required fields and non-tutor accounts', async ()
   await assert.rejects(service.create(context.userId, valid), { code: 'FORBIDDEN' });
 });
 
+test('profile input rejects categories outside the shared category list', async () => {
+  const context = setup({ documents: [] });
+  await assert.rejects(
+    context.service.create(context.userId, { ...valid, category: 'UnlistedTutorCategory' }),
+    { code: 'VALIDATION_FAILED' },
+  );
+  await assert.rejects(
+    context.service.update(context.userId, { category: 'UnlistedTutorCategory' }),
+    { code: 'VALIDATION_FAILED' },
+  );
+});
+
 test('initial submission creates a revision and approval publishes without verifying credentials', async () => {
   const context = setup({ documents: [{ id: 'doc-1' }] });
   await context.service.create(context.userId, valid);
@@ -108,6 +120,37 @@ test('minor edits publish immediately; material edits use a ProfileRevision', as
   assert.equal(revision.status, 'Draft');
   assert.equal(revision.revisionType, 'MaterialUpdate');
   assert.equal(context.profile.publishedProfile.institution, 'Jimma University');
+});
+
+test('PATCH rejects non-numeric rate amounts and unsupported nested public fields', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, save: async () => {} } });
+  for (const [input, expectedField] of [
+    [{ rates: { amount: '120', pricingUnit: 'hour', currency: 'ETB' } }, 'rates.amount'],
+    [{ rates: { amount: 120, pricingUnit: 'hour', currency: 'ETB', internalNote: 'private' } }, 'rates.internalNote'],
+    [{ availability: [{ dayOfWeek: 'Monday', startTime: '09:00', endTime: '10:00', internalNote: 'private' }] }, 'availability[0].internalNote'],
+  ]) {
+    await assert.rejects(
+      context.service.update(context.userId, input),
+      (error) => error.code === 'VALIDATION_FAILED' && error.errors.some((entry) => entry.field === expectedField),
+    );
+  }
+  assert.equal(context.profile.publishedProfile.rates.amount, 100);
+});
+
+test('PATCH rejects invalid availability windows with field-level errors', async () => {
+  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', publishedProfile: { ...valid }, save: async () => {} } });
+  for (const [window, expectedField] of [
+    [{ dayOfWeek: 'Monday', startTime: '09:00' }, 'availability[0].endTime'],
+    [{ dayOfWeek: 'Funday', startTime: '09:00', endTime: '10:00' }, 'availability[0].dayOfWeek'],
+    [{ dayOfWeek: 'Monday', startTime: '9:00', endTime: '10:00' }, 'availability[0].startTime'],
+    [{ dayOfWeek: 'Monday', startTime: '10:00', endTime: '10:00' }, 'availability[0].endTime'],
+  ]) {
+    await assert.rejects(
+      context.service.update(context.userId, { availability: [window] }),
+      (error) => error.code === 'VALIDATION_FAILED' && error.errors.some((entry) => entry.field === expectedField),
+    );
+  }
+  assert.deepEqual(context.profile.publishedProfile.availability, valid.availability);
 });
 
 test('name changes remain pending until approval, then update User and published snapshot', async () => {
