@@ -11,11 +11,13 @@ import StatusBadge from '../../components/ui/StatusBadge';
 
 const idOf = (report) => report?.id || report?._id || '';
 const isReviewReport = (report) => ['review', 'reviews'].includes(String(report?.targetType || '').toLowerCase());
+const reviewOf = (report) => report?.review || report?.reportedReview || report?.target || null;
 
 export default function ReviewModerationPage() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [action, setAction] = useState(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -43,30 +45,38 @@ export default function ReviewModerationPage() {
     if (!action || !reason.trim()) return;
     setSaving(true);
     setError('');
+    setActionError('');
+    setNotice('');
     try {
       await moderateAdministratorReview(action.report.targetId, action.status, reason.trim());
       setNotice('Review moderation decision recorded.');
       setAction(null);
       await loadReports();
     } catch (requestError) {
-      setError(requestError.message || 'The moderation decision was not recorded.');
+      setActionError(requestError.message || 'The moderation decision was not recorded.');
     } finally {
       setSaving(false);
     }
   }
 
   const columns = [
-    { key: 'review', label: 'Review', render: (report) => `Review ${String(report.targetId || 'unavailable').slice(-8)}` },
+    { key: 'review', label: 'Reported review', render: (report) => {
+      const review = reviewOf(report);
+      if (!review) return `Review ${String(report.targetId || 'unavailable').slice(-8)} · content unavailable`;
+      return `Review ${String(report.targetId || 'unavailable').slice(-8)} · ${review.rating ?? 'rating unavailable'} stars · ${review.comment || review.text || 'No written feedback'}`;
+    } },
     { key: 'reason', label: 'Report category', render: (report) => String(report.reasonCategory || report.reason || 'Unavailable').replaceAll('_', ' ') },
     { key: 'explanation', label: 'Report details', render: (report) => report.explanation || 'No explanation provided' },
     { key: 'status', label: 'Report status', render: (report) => <StatusBadge status={report.status} /> },
     {
       key: 'actions', label: 'Actions', render: (report) => ['resolved', 'dismissed'].includes(String(report.status).toLowerCase())
         ? 'Closed'
+        : !reviewOf(report)
+          ? <span className="management-error">Review content is unavailable; moderation is disabled.</span>
         : (
           <div className="admin-row-actions">
-            <Button variant="danger" onClick={() => { setAction({ report, status: 'hidden' }); setReason(''); }}>Hide review</Button>
-            <Button variant="secondary" onClick={() => { setAction({ report, status: 'removed' }); setReason(''); }}>Remove review</Button>
+            <Button variant="danger" onClick={() => { setAction({ report, status: 'hidden' }); setReason(''); setNotice(''); setActionError(''); }}>Hide review</Button>
+            <Button variant="secondary" onClick={() => { setAction({ report, status: 'removed' }); setReason(''); setNotice(''); setActionError(''); }}>Remove review</Button>
           </div>
         ),
     },
@@ -87,7 +97,9 @@ export default function ReviewModerationPage() {
         confirmLabel={action?.status === 'hidden' ? 'Hide review' : 'Remove review'} confirmVariant="danger"
         reason={reason} onReasonChange={setReason} requireReason loading={saving}
         onCancel={() => setAction(null)} onConfirm={() => void confirmModeration()}
-      />
+      >
+        {actionError ? <p className="management-error" role="alert">{actionError}</p> : null}
+      </ConfirmModal>
     </div>
   );
 }

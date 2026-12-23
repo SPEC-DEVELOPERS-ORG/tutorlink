@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getAdministratorUsers, issueAdministratorWarning, updateAdministratorUserStatus } from '../../services/api/adminApi';
 import Button from '../../components/ui/Button';
@@ -21,6 +21,7 @@ export default function UsersPage() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('all');
   const [status, setStatus] = useState('all');
@@ -29,6 +30,33 @@ export default function UsersPage() {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const detailsDialogRef = useRef(null);
+  const detailsTriggerRef = useRef(null);
+
+  useEffect(() => {
+    if (!detailsUser) return undefined;
+    const dialog = detailsDialogRef.current;
+    const trigger = detailsTriggerRef.current;
+    const focusable = dialog?.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    (focusable?.[0] || dialog)?.focus();
+    function handleKeyDown(event) {
+      if (event.key !== 'Tab' || !dialog) return;
+      const items = [...dialog.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      if (!items.length) { event.preventDefault(); dialog.focus(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [detailsUser]);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -58,6 +86,8 @@ export default function UsersPage() {
   function openAction(user, type, nextStatus) {
     setAction({ user, type, nextStatus });
     setReason('');
+    setNotice('');
+    setActionError('');
   }
 
   async function confirmAction() {
@@ -75,7 +105,7 @@ export default function UsersPage() {
       setAction(null);
       await loadUsers();
     } catch (requestError) {
-      setError(requestError.message || 'The account action was not completed.');
+      setActionError(requestError.message || 'The account action was not completed.');
     } finally {
       setSaving(false);
     }
@@ -94,7 +124,7 @@ export default function UsersPage() {
         const canManage = !isAdmin && !isSelf;
         return (
           <div className="admin-row-actions">
-            <Button variant="secondary" onClick={() => setDetailsUser(user)}>Details</Button>
+            <Button variant="secondary" onClick={(event) => { detailsTriggerRef.current = event.currentTarget; setDetailsUser(user); }}>Details</Button>
             {canManage && user.status === 'active' ? <Button variant="danger" onClick={() => openAction(user, 'status', 'suspended')}>Suspend</Button> : null}
             {canManage && user.status === 'suspended' ? <Button variant="secondary" onClick={() => openAction(user, 'status', 'active')}>Reactivate</Button> : null}
             {canManage && user.status !== 'deactivated' ? <Button variant="danger" onClick={() => openAction(user, 'status', 'deactivated')}>Deactivate</Button> : null}
@@ -125,7 +155,7 @@ export default function UsersPage() {
       {!loading && !error && users.length > 0 ? <DataTable columns={columns} rows={filteredUsers} getRowKey={(user, index) => idOf(user) || index} emptyMessage="No users match these filters." /> : null}
       {detailsUser ? (
         <div className="admin-modal-backdrop">
-          <section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="user-details-title">
+          <section ref={detailsDialogRef} className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="user-details-title" tabIndex={-1}>
             <h2 id="user-details-title">Account details</h2>
             <div className="management-detail-grid">
               <div className="management-detail"><span>Full name</span><strong>{detailsUser.fullName || '—'}</strong></div>
@@ -146,7 +176,9 @@ export default function UsersPage() {
         confirmLabel={action?.type === 'warning' ? 'Issue warning' : 'Confirm status change'}
         reason={reason} onReasonChange={setReason} requireReason loading={saving}
         onCancel={() => setAction(null)} onConfirm={() => void confirmAction()}
-      />
+      >
+        {actionError ? <p className="management-error" role="alert">{actionError}</p> : null}
+      </ConfirmModal>
     </div>
   );
 }

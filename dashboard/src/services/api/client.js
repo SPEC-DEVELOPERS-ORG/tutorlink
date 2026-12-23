@@ -3,6 +3,7 @@ import { ENV } from '../../config/env';
 const ACCESS_TOKEN_KEY = 'tutorlink.adminAccessToken';
 const CSRF_TOKEN_KEY = 'tutorlink.adminCsrfToken';
 let sessionRefreshPromise = null;
+let completedSessionRefresh = null;
 
 export const dashboardSession = {
   getAccessToken() {
@@ -68,12 +69,25 @@ function isSessionCurrent(session) {
 }
 
 function renewAdministratorSession(session) {
+  const previousRefresh = completedSessionRefresh;
+  if (
+    previousRefresh?.session.accessToken === session.accessToken &&
+    previousRefresh?.session.csrfToken === session.csrfToken &&
+    isSessionCurrent(previousRefresh.refreshed)
+  ) {
+    return Promise.resolve(previousRefresh.refreshed);
+  }
+
   const isSameOwner = sessionRefreshPromise &&
     sessionRefreshPromise.session.accessToken === session.accessToken &&
     sessionRefreshPromise.session.csrfToken === session.csrfToken;
   if (!isSameOwner) {
     const refresh = import('./adminApi')
       .then(({ refreshAdministratorSession }) => refreshAdministratorSession(session))
+      .then((refreshed) => {
+        completedSessionRefresh = { session, refreshed };
+        return refreshed;
+      })
       .finally(() => {
         if (sessionRefreshPromise?.promise === refresh) sessionRefreshPromise = null;
       });
@@ -126,6 +140,7 @@ export async function apiRequest(path, options = {}) {
         }
       } catch (refreshError) {
         if (refreshError?.code === 'SESSION_CHANGED') throw refreshError;
+        if (refreshError?.status === 401 || refreshError?.status === 403) throw refreshError;
         const error = new Error('The administrator session could not be renewed. Please retry.');
         error.code = 'SESSION_REFRESH_FAILED';
         error.cause = refreshError;

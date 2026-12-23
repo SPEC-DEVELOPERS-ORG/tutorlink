@@ -118,10 +118,10 @@ export async function getAdministratorTutorDocuments(tutorId) {
   return response?.data ?? null;
 }
 
-export async function updateAdministratorCredentialStatus(tutorId, credentialStatus, reason) {
+export async function updateAdministratorCredentialStatus(tutorId, credentialStatus, reason, reviewedDocuments, expectedCredentialStatus) {
   const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/verification`, {
     method: 'PATCH',
-    body: JSON.stringify({ credentialStatus, reason }),
+    body: JSON.stringify({ credentialStatus, reason, reviewedDocuments, expectedCredentialStatus }),
   });
   return response?.data ?? null;
 }

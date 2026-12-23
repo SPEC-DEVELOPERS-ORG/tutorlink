@@ -151,4 +151,49 @@ describe('dashboard API client', () => {
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
+
+  test('reuses renewal credentials for delayed responses from the same token pair', async () => {
+    dashboardSession.setAccessToken('expired-access-token');
+    dashboardSession.setCsrfToken('expired-csrf-token');
+    let resolveDelayedResponse;
+    const delayedResponse = new Promise((resolve) => { resolveDelayedResponse = resolve; });
+    const fetchMock = vi.fn(async (url, options) => {
+      if (url.endsWith('/auth/refresh')) return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({ data: { accessToken: 'renewed-access-token', csrfToken: 'renewed-csrf-token' } }),
+        headers: new Headers(),
+      };
+      if (url.endsWith('/slow') && options.headers.Authorization === 'Bearer expired-access-token') return delayedResponse;
+      if (options.headers.Authorization === 'Bearer expired-access-token') return {
+        ok: false, status: 401, text: async () => JSON.stringify({ code: 'AUTHENTICATION_REQUIRED' }), headers: new Headers(),
+      };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: { ok: true } }), headers: new Headers() };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const slowRequest = apiRequest('/slow');
+    await expect(apiRequest('/fast')).resolves.toMatchObject({ data: { ok: true } });
+    resolveDelayedResponse({
+      ok: false, status: 401, text: async () => JSON.stringify({ code: 'AUTHENTICATION_REQUIRED' }), headers: new Headers(),
+    });
+    await expect(slowRequest).resolves.toMatchObject({ data: { ok: true } });
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(1);
+  });
+
+  test('preserves terminal authentication errors from session renewal', async () => {
+    dashboardSession.setAccessToken('expired-access-token');
+    dashboardSession.setCsrfToken('expired-csrf-token');
+    const fetchMock = vi.fn(async (url) => url.endsWith('/auth/refresh') ? ({
+      ok: false, status: 401,
+      text: async () => JSON.stringify({ code: 'INVALID_REFRESH_TOKEN', message: 'Sign in again.' }),
+      headers: new Headers(),
+    }) : ({
+      ok: false, status: 401,
+      text: async () => JSON.stringify({ code: 'AUTHENTICATION_REQUIRED' }),
+      headers: new Headers(),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiRequest('/auth/me')).rejects.toMatchObject({ status: 401, code: 'INVALID_REFRESH_TOKEN' });
+  });
 });

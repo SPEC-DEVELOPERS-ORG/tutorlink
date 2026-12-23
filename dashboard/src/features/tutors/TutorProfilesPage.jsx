@@ -15,6 +15,7 @@ export default function TutorProfilesPage() {
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [action, setAction] = useState(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -38,6 +39,8 @@ export default function TutorProfilesPage() {
 
   function openDecision(entry, decision) {
     setReason('');
+    setActionError('');
+    setNotice('');
     setAction({ entry, decision });
   }
 
@@ -47,6 +50,7 @@ export default function TutorProfilesPage() {
     if (reasonRequired && !reason.trim()) return;
     setSaving(true);
     setError('');
+    setActionError('');
     setNotice('');
     const entry = action.entry;
     try {
@@ -58,7 +62,7 @@ export default function TutorProfilesPage() {
       setAction(null);
       await loadSubmissions();
     } catch (requestError) {
-      setError(requestError.message || 'The profile decision was not recorded. Reload the submission before retrying.');
+      setActionError(requestError.message || 'The profile decision was not recorded. Reload the submission before retrying.');
     } finally {
       setSaving(false);
     }
@@ -76,6 +80,7 @@ export default function TutorProfilesPage() {
         const profile = entry.profile || {};
         const revision = entry.revision || {};
         const proposed = revision.proposedProfile || {};
+        const baseline = revision.baseProfile || profile.publishedProfile || profile;
         const id = profileId(entry) || `submission-${index}`;
         return (
           <article className="management-card" key={id}>
@@ -83,6 +88,18 @@ export default function TutorProfilesPage() {
               <strong>Tutor profile {profileId(entry) ? `#${profileId(entry).slice(-8)}` : ''}</strong>
               <span>{revision.revisionType === 'MaterialUpdate' ? 'Material profile revision' : 'Initial profile submission'}</span>
               <span>Submitted {revision.submittedAt ? new Date(revision.submittedAt).toLocaleString() : 'date unavailable'}</span>
+            </div>
+            <div className="management-detail-grid" style={{ marginTop: '1rem' }}>
+              <div className="management-detail">
+                <span>Proposed full name</span>
+                <strong>{displayValue(proposed.fullName || baseline.fullName || profile.userId?.fullName)}</strong>
+                <span>Current: {displayValue(baseline.fullName || profile.userId?.fullName)}</span>
+              </div>
+              <div className="management-detail">
+                <span>Proposed profile picture</span>
+                {proposed.picture ? <img src={proposed.picture} alt="Proposed tutor profile" style={{ width: '96px', height: '96px', objectFit: 'cover', borderRadius: 'var(--radius-md)' }} /> : <strong>Not provided</strong>}
+                <span>Current picture: {baseline.picture ? 'Available' : 'Not provided'}</span>
+              </div>
             </div>
             <div className="management-detail-grid" style={{ marginTop: '1rem' }}>
               <div className="management-detail"><span>Category</span><strong>{displayValue(proposed.category || profile.category)}</strong></div>
@@ -113,7 +130,9 @@ export default function TutorProfilesPage() {
         confirmVariant={action?.decision === 'approve' ? 'primary' : 'danger'}
         reason={reason} onReasonChange={setReason} requireReason={action?.decision !== 'approve'}
         loading={saving} onCancel={() => setAction(null)} onConfirm={() => void submitDecision()}
-      />
+      >
+        {actionError ? <p className="management-error" role="alert">{actionError}</p> : null}
+      </ConfirmModal>
     </div>
   );
 }

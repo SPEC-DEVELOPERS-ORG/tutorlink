@@ -20,6 +20,7 @@ export default function ReportsPage() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [statusFilter, setStatusFilter] = useState('open');
   const [action, setAction] = useState(null);
   const [reason, setReason] = useState('');
@@ -50,13 +51,15 @@ export default function ReportsPage() {
     if (!action || !reason.trim()) return;
     setSaving(true);
     setError('');
+    setActionError('');
+    setNotice('');
     try {
       await decideAdministratorReport(idOf(action.report), action.decision, reason.trim());
       setNotice('Report handling decision recorded.');
       setAction(null);
       await loadReports();
     } catch (requestError) {
-      setError(requestError.message || 'The report decision was not recorded.');
+      setActionError(requestError.message || 'The report decision was not recorded.');
     } finally {
       setSaving(false);
     }
@@ -74,10 +77,10 @@ export default function ReportsPage() {
         const open = !['resolved', 'dismissed'].includes(String(report.status).toLowerCase());
         return open ? (
           <div className="admin-row-actions">
-            <Button variant="secondary" onClick={() => { setAction({ report, decision: 'dismiss' }); setReason(''); }}>Dismiss</Button>
-            <Button variant="secondary" onClick={() => { setAction({ report, decision: 'warn' }); setReason(''); }}>Warn</Button>
-            <Button variant="secondary" onClick={() => { setAction({ report, decision: 'requestCorrections' }); setReason(''); }}>Request corrections</Button>
-            <Button variant="danger" onClick={() => { setAction({ report, decision: 'suspend' }); setReason(''); }}>Suspend account</Button>
+            <Button variant="secondary" onClick={() => { setAction({ report, decision: 'dismiss' }); setReason(''); setNotice(''); setActionError(''); }}>Dismiss</Button>
+            <Button variant="secondary" onClick={() => { setAction({ report, decision: 'warn' }); setReason(''); setNotice(''); setActionError(''); }}>Warn</Button>
+            <Button variant="secondary" onClick={() => { setAction({ report, decision: 'requestCorrections' }); setReason(''); setNotice(''); setActionError(''); }}>Request corrections</Button>
+            <Button variant="danger" onClick={() => { setAction({ report, decision: 'suspend' }); setReason(''); setNotice(''); setActionError(''); }}>Suspend account</Button>
           </div>
         ) : <span>Closed</span>;
       },
@@ -95,7 +98,7 @@ export default function ReportsPage() {
         <select id="report-status" className="management-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
           <option value="open">Open reports</option><option value="all">All reports</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option>
         </select>
-        <span className="management-summary">{visibleReports.filter((report) => levelOf(report) > 1 && !['resolved', 'dismissed'].includes(String(report.status).toLowerCase())).length} safety or urgent reports open</span>
+        <span className="management-summary">{reports.filter((report) => levelOf(report) > 1 && !['resolved', 'dismissed'].includes(String(report.status).toLowerCase())).length} safety or urgent reports open</span>
       </div>
       {loading ? <Spinner label="Loading reports..." /> : null}
       {!loading && !error && reports.length === 0 ? <EmptyState title="No reports" message="There are no reports in the administrator queue." /> : null}
@@ -107,7 +110,9 @@ export default function ReportsPage() {
         confirmLabel="Record decision" confirmVariant={action?.decision === 'suspend' ? 'danger' : 'primary'}
         reason={reason} onReasonChange={setReason} requireReason loading={saving}
         onCancel={() => setAction(null)} onConfirm={() => void confirmAction()}
-      />
+      >
+        {actionError ? <p className="management-error" role="alert">{actionError}</p> : null}
+      </ConfirmModal>
     </div>
   );
 }

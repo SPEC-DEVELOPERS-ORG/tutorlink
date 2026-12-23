@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ENV } from '../../config/env';
 import { dashboardSession } from '../../services/api/client';
 import { getPendingTutorSubmissions, getAdministratorTutorDocuments, updateAdministratorCredentialStatus } from '../../services/api/adminApi';
@@ -22,9 +22,11 @@ export default function SupportingDocumentsPage() {
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [error, setError] = useState('');
   const [action, setAction] = useState(null);
+  const [actionError, setActionError] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState(null);
+  const documentRequestId = useRef(0);
 
   const loadTutors = useCallback(async () => {
     setLoading(true);
@@ -51,6 +53,7 @@ export default function SupportingDocumentsPage() {
 
   const selectedTutor = useMemo(() => tutors.find((entry) => String(userId(entry)) === selectedId), [tutors, selectedId]);
   const loadDocuments = useCallback(async () => {
+    const requestId = ++documentRequestId.current;
     if (!selectedId) { setDocuments([]); return; }
     setDocumentsLoading(true);
     setError('');
@@ -58,12 +61,14 @@ export default function SupportingDocumentsPage() {
       const data = await getAdministratorTutorDocuments(selectedId);
       const list = Array.isArray(data) ? data : data?.documents;
       if (!Array.isArray(list)) throw new Error('The document endpoint did not return a document list.');
-      setDocuments(list);
+      if (requestId === documentRequestId.current) setDocuments(list);
     } catch (requestError) {
-      setDocuments([]);
-      setError(requestError.message || 'Unable to load submitted documents.');
+      if (requestId === documentRequestId.current) {
+        setDocuments([]);
+        setError(requestError.message || 'Unable to load submitted documents.');
+      }
     } finally {
-      setDocumentsLoading(false);
+      if (requestId === documentRequestId.current) setDocumentsLoading(false);
     }
   }, [selectedId]);
   useEffect(() => { void loadDocuments(); }, [loadDocuments]);
@@ -75,11 +80,13 @@ export default function SupportingDocumentsPage() {
   async function openDocument(document) {
     const id = documentId(document);
     if (!selectedId || !id) return;
+    const tutorId = selectedId;
+    const requestId = ++documentRequestId.current;
     setError('');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
     try {
-      const response = await fetch(`${ENV.API_BASE_URL}/admin/tutors/${encodeURIComponent(selectedId)}/documents/${encodeURIComponent(id)}/content`, {
+      const response = await fetch(`${ENV.API_BASE_URL}/admin/tutors/${encodeURIComponent(tutorId)}/documents/${encodeURIComponent(id)}/content`, {
         credentials: 'include',
         headers: {
           Accept: 'application/pdf,image/*',
@@ -96,13 +103,14 @@ export default function SupportingDocumentsPage() {
         throw new Error(detail || `Document request failed (${response.status}).`);
       }
       const blob = await response.blob();
+      if (requestId !== documentRequestId.current) return;
       const nextPreview = { url: URL.createObjectURL(blob), type: blob.type || response.headers.get('content-type') || 'application/octet-stream' };
       setPreview((current) => {
         if (current?.url) URL.revokeObjectURL(current.url);
         return nextPreview;
       });
     } catch (requestError) {
-      setError(requestError.name === 'AbortError' ? 'The document request timed out.' : requestError.message || 'Unable to open this document.');
+      if (requestId === documentRequestId.current) setError(requestError.name === 'AbortError' ? 'The document request timed out.' : requestError.message || 'Unable to open this document.');
     } finally {
       clearTimeout(timeout);
     }
@@ -112,12 +120,25 @@ export default function SupportingDocumentsPage() {
     if (!action || !reason.trim()) return;
     setSaving(true);
     setError('');
+    setActionError('');
     try {
-      await updateAdministratorCredentialStatus(selectedId, action.status, reason.trim());
+      const reviewedDocuments = documents.map((document) => ({
+        documentId: documentId(document),
+        updatedAt: document.updatedAt || document.createdAt || null,
+        status: document.status || document.verificationStatus || null,
+      })).filter((document) => document.documentId);
+      if (!reviewedDocuments.length) throw new Error('Reload the tutor’s submitted documents before recording a credential decision.');
+      await updateAdministratorCredentialStatus(
+        selectedId,
+        action.status,
+        reason.trim(),
+        reviewedDocuments,
+        selectedTutor?.profile?.credentialStatus || null,
+      );
       setAction(null);
       await loadDocuments();
     } catch (requestError) {
-      setError(requestError.message || 'Credential status was not updated.');
+      setActionError(requestError.message || 'Credential status was not updated.');
     } finally {
       setSaving(false);
     }
@@ -158,9 +179,9 @@ export default function SupportingDocumentsPage() {
             </table>
           </div>
           <div className="admin-row-actions" style={{ marginTop: '1rem' }}>
-            <Button onClick={() => { setAction({ status: 'Verified' }); setReason(''); }}>Mark credentials reviewed</Button>
-            <Button variant="secondary" onClick={() => { setAction({ status: 'ChangesRequested' }); setReason(''); }}>Request corrections</Button>
-            <Button variant="danger" onClick={() => { setAction({ status: 'Rejected' }); setReason(''); }}>Reject credentials</Button>
+            <Button onClick={() => { setAction({ status: 'Verified' }); setReason(''); setActionError(''); }}>Mark credentials reviewed</Button>
+            <Button variant="secondary" onClick={() => { setAction({ status: 'ChangesRequested' }); setReason(''); setActionError(''); }}>Request corrections</Button>
+            <Button variant="danger" onClick={() => { setAction({ status: 'Rejected' }); setReason(''); setActionError(''); }}>Reject credentials</Button>
           </div>
         </section>
       ) : null}
@@ -181,7 +202,9 @@ export default function SupportingDocumentsPage() {
         confirmVariant={action?.status === 'Verified' ? 'primary' : 'danger'}
         reason={reason} onReasonChange={setReason} requireReason loading={saving}
         onCancel={() => setAction(null)} onConfirm={() => void confirmCredentialDecision()}
-      />
+      >
+        {actionError ? <p className="management-error" role="alert">{actionError}</p> : null}
+      </ConfirmModal>
     </div>
   );
 }
