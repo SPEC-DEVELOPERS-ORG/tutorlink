@@ -52,6 +52,33 @@ test('user repository selects credential fields only for credential lookup', asy
   assert.equal(publicUser.phoneNumber, undefined);
 });
 
+test('user repository reactivates only suspensions whose deadline has elapsed', async () => {
+  const document = { ...userDocument(), status: 'active' };
+  let update;
+  const User = {
+    async findOneAndUpdate(filter, changes, options) {
+      update = { filter, changes, options };
+      return document;
+    },
+  };
+  const userRepository = new MongoAuthUserRepository({ User });
+  const now = new Date('2027-01-01T00:00:00.000Z');
+
+  const user = await userRepository.reactivateExpiredSuspension('synthetic-user-id', now);
+
+  assert.deepEqual(update.filter, {
+    _id: 'synthetic-user-id',
+    status: 'suspended',
+    suspendedUntil: { $lte: now },
+  });
+  assert.deepEqual(update.changes, {
+    $set: { status: 'active' },
+    $unset: { suspensionReason: 1, suspendedUntil: 1 },
+  });
+  assert.equal(update.options.new, true);
+  assert.equal(user.status, 'active');
+});
+
 test('password credential lookup selects only the hash and password update clears the mandatory-change flag', async () => {
   const document = userDocument();
   const selections = [];

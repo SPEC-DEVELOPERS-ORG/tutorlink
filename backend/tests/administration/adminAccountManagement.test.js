@@ -38,7 +38,15 @@ function createService(overrides = {}) {
   const AccountWarning = {
     async create(documents, options) {
       calls.warnings.push({ documents, options });
-      return [{ toObject: () => ({ ...documents[0], _id: 'warning-1' }) }];
+      return [{ toObject: () => ({ ...documents[0], id: 'warning-1' }) }];
+    },
+    find() {
+      return {
+        sort() { return this; },
+        limit() { return this; },
+        lean() { return this; },
+        async exec() { return [{ _id: 'warning-1', reason: 'Repeatedly missed a scheduled session.' }]; },
+      };
     },
   };
   const AuditLog = {
@@ -85,11 +93,19 @@ test('warning creation stores the warning and audit record in one transaction', 
     reason: 'Repeatedly missed a scheduled session.',
   });
 
-  assert.equal(warning._id, 'warning-1');
+  assert.equal(warning.id, 'warning-1');
+  assert.equal(Object.hasOwn(warning, '_id'), false);
   assert.equal(calls.warnings[0].options.session.id, 'transaction-1');
   assert.equal(calls.audits[0].options.session.id, 'transaction-1');
   assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_WARNING_ISSUED');
   assert.equal(calls.audits[0].documents[0].targetId, targetUserId);
+});
+
+test('warning history uses the same public id field as warning creation', async () => {
+  const { service } = createService();
+  const warnings = await service.getWarnings(targetUserId);
+  assert.equal(warnings[0].id, 'warning-1');
+  assert.equal(Object.hasOwn(warnings[0], '_id'), false);
 });
 
 test('administrators cannot warn themselves or another administrator', async () => {
@@ -124,6 +140,21 @@ test('status changes call Auth and audit within the same transaction', async () 
   assert.equal(calls.audits[0].options.session.id, 'transaction-1');
   assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_STATUS_CHANGED:suspended');
   assert.equal(calls.audits[0].documents[0].reason, 'Repeated safety violations.');
+});
+
+test('account reactivation records the supplied reason in the audit entry', async () => {
+  const { service, calls } = createService();
+  await service.changeUserStatus({
+    actorUserId,
+    userId: targetUserId,
+    status: 'active',
+    reason: ' Reviewed and cleared. ',
+    expectedUpdatedAt: updatedAt,
+  });
+
+  assert.equal(calls.accountChanges[0].reason, ' Reviewed and cleared. ');
+  assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_STATUS_CHANGED:active');
+  assert.equal(calls.audits[0].documents[0].reason, 'Reviewed and cleared.');
 });
 
 test('admin routes require administrator authorization', async (context) => {

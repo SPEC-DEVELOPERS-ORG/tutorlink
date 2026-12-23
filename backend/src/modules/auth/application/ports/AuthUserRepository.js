@@ -11,6 +11,10 @@ export default class AuthUserRepository {
     throw new Error('AuthUserRepository.findById must be implemented.');
   }
 
+  async reactivateExpiredSuspension() {
+    throw new Error('AuthUserRepository.reactivateExpiredSuspension must be implemented.');
+  }
+
   async listForAdministration() {
     throw new Error('AuthUserRepository.listForAdministration must be implemented.');
   }

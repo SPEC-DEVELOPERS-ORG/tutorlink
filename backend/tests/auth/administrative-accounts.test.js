@@ -28,7 +28,11 @@ function createAccounts({ role = 'tutor', status = 'active' } = {}) {
   };
   return {
     calls,
-    service: createManageAdministrativeAccounts({ userRepository, revokeUserSessions }),
+    service: createManageAdministrativeAccounts({
+      userRepository,
+      revokeUserSessions,
+      clock: () => updatedAt,
+    }),
   };
 }
 
@@ -53,6 +57,34 @@ test('suspension updates account status and revokes sessions in the shared trans
   assert.equal(calls.changes[0].input.suspendedUntil, suspendedUntil);
   assert.equal(calls.revocations[0].userId, targetUserId);
   assert.equal(calls.revocations[0].options.session, session);
+});
+
+test('reactivation requires a non-empty reason', async () => {
+  const { service, calls } = createAccounts({ status: 'suspended' });
+
+  await assert.rejects(service.changeStatus({
+    actorUserId,
+    userId: targetUserId,
+    status: 'active',
+    expectedUpdatedAt: updatedAt,
+  }), { code: 'INVALID_ACCOUNT_STATUS' });
+  assert.equal(calls.changes.length, 0);
+});
+
+test('reactivation accepts a reason', async () => {
+  const { service, calls } = createAccounts({ status: 'suspended' });
+
+  const updated = await service.changeStatus({
+    actorUserId,
+    userId: targetUserId,
+    status: 'active',
+    reason: 'Reviewed and cleared.',
+    expectedUpdatedAt: updatedAt,
+  });
+
+  assert.equal(updated.status, 'active');
+  assert.equal(calls.changes.length, 1);
+  assert.equal(calls.revocations.length, 0);
 });
 
 test('status changes reject self-administration and administrator targets', async () => {
@@ -82,6 +114,7 @@ test('deactivated accounts cannot be reactivated through account management', as
     actorUserId,
     userId: targetUserId,
     status: 'active',
+    reason: 'Account closure is final.',
     expectedUpdatedAt: updatedAt,
   }), { code: 'ACCOUNT_STATUS_CONFLICT' });
   assert.equal(calls.changes.length, 0);

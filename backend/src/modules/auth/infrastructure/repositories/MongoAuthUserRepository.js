@@ -60,6 +60,15 @@ export default class MongoAuthUserRepository extends AuthUserRepository {
     return toAuthUserRecord(document);
   }
 
+  async reactivateExpiredSuspension(userId, now) {
+    const document = await this.User.findOneAndUpdate(
+      { _id: userId, status: 'suspended', suspendedUntil: { $lte: now } },
+      { $set: { status: 'active' }, $unset: { suspensionReason: 1, suspendedUntil: 1 } },
+      { new: true, runValidators: true },
+    );
+    return toAuthUserRecord(document);
+  }
+
   async listForAdministration({ role, status, query, skip, limit }) {
     const filter = {};
     if (role) filter.role = role;

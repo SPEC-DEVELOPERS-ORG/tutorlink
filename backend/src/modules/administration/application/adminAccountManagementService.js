@@ -43,11 +43,15 @@ export default function createAdminAccountManagementService({
   async function getWarnings(userId) {
     const user = await accounts.getAccount(userId);
     if (!user) throw notFound();
-    return AccountWarning.find({ targetUserId: userId })
+    const warnings = await AccountWarning.find({ targetUserId: userId })
       .sort({ createdAt: -1, _id: -1 })
       .limit(100)
       .lean()
       .exec();
+    return warnings.map((warning) => {
+      const { _id, ...fields } = warning;
+      return { ...fields, id: _id?.toString?.() ?? warning.id };
+    });
   }
 
   async function issueWarning({ actorUserId, userId, reason }) {
