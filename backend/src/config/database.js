@@ -5,6 +5,8 @@ import TutorProfile from "../modules/tutors/infrastructure/models/TutorProfile.j
 import ProfileRevision from "../modules/tutors/infrastructure/models/ProfileRevision.js";
 import VerificationDocument from "../modules/tutor-verification/infrastructure/models/VerificationDocument.js";
 import StorageCleanupJob from "../modules/tutor-verification/infrastructure/models/StorageCleanupJob.js";
+import Notification from "../modules/notifications/infrastructure/models/Notification.js";
+import TutoringRequest from "../modules/tutoring-requests/infrastructure/models/TutoringRequest.js";
 
 export const isDatabaseConnected = () => {
   return mongoose.connection.readyState === 1;
@@ -41,6 +43,8 @@ export const connectDatabase = async () => {
       ProfileRevision.createIndexes(),
       VerificationDocument.createIndexes(),
       StorageCleanupJob.createIndexes(),
+      Notification.createIndexes(),
+      TutoringRequest.createIndexes(),
     ]);
 
     console.log("MongoDB connected successfully.");
