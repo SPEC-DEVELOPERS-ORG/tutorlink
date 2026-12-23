@@ -22,6 +22,8 @@ function createService({
   deadlineChangedAfterSelection = false,
   claimedJob = null,
   workerMayDelete = true,
+  deletionStarted = false,
+  authorityHoldResponses = [],
 } = {}) {
   const audit = [];
   const cleanupJobs = [];
@@ -29,6 +31,7 @@ function createService({
   let retentionFilter;
   let downloads = 0;
   const deletions = [];
+  const createdHolds = [];
   let jobToClaim = claimedJob;
   const service = createVerificationDocumentService({
     TutorProfile: {
@@ -38,18 +41,28 @@ function createService({
     VerificationDocument: {
       findOne: () => query(document),
       findById: () => query(document),
+      exists: async (filter) => Boolean(
+        deletionStarted && filter.retentionDeletionStartedAt,
+      ),
       updateOne: async (filter, update) => {
         if (deadlineChangedAfterSelection && filter.$or && filter.storageState === 'Available') {
           return { modifiedCount: 0 };
         }
-        if (update.$min) {
-          assert.ok(filter.$or, 'deletion must atomically check the deadline');
-          return { matchedCount: workerMayDelete ? 1 : 0 };
+        if (update.$set?.retentionDeletionStartedAt) {
+          assert.ok(filter.retentionHoldRevision !== undefined);
+          if (workerMayDelete) documentUpdates.push(update);
+          return {
+            matchedCount: workerMayDelete ? 1 : 0,
+            modifiedCount: workerMayDelete ? 1 : 0,
+          };
         }
         documentUpdates.push(update);
         return { modifiedCount: 1 };
       },
-      updateMany: async () => ({ modifiedCount: 1 }),
+      updateMany: async (filter, update) => {
+        if (update.$inc?.retentionHoldRevision) documentUpdates.push(update);
+        return { matchedCount: 1, modifiedCount: 1 };
+      },
       find: (filter) => {
         if (filter.storageState === 'Available') retentionFilter = filter;
         return {
@@ -75,7 +88,15 @@ function createService({
       exists: () => ({ session: async () => true }),
       countDocuments: async () => 0,
     },
-    DocumentRetentionHold: { exists: async () => authorityHold },
+    DocumentRetentionHold: {
+      exists: async () => authorityHoldResponses.length
+        ? authorityHoldResponses.shift()
+        : authorityHold,
+      create: async ([hold]) => {
+        createdHolds.push(hold);
+        return [{ ...hold, _id: 'hold-id' }];
+      },
+    },
     Report: { exists: async () => reportHold },
     AuditLog: { create: async (entry) => { audit.push(entry); } },
     withDatabaseTransaction: async (callback) => {
@@ -101,6 +122,7 @@ function createService({
     audit,
     cleanupJobs,
     documentUpdates,
+    createdHolds,
     downloads: () => downloads,
     deletions,
     retentionFilter: () => retentionFilter,
@@ -213,8 +235,31 @@ test('the worker defers a retention job with a future deadline and deletes when 
   const due = createService({ document: { ...document, retentionDueAt: oldDate }, claimedJob: job });
   await due.service.runCleanupBatch();
   assert.deepEqual(due.deletions, [job.objectKey]);
-  assert.equal(due.documentUpdates[0].$set.storageState, 'Deleted');
+  assert.ok(due.documentUpdates.some((update) => update.$set.storageState === 'Deleted'));
   assert.equal(due.cleanupJobs[0].$set.status, 'Completed');
+});
+
+test('the cleanup worker rechecks retention holds inside the deletion transaction', async () => {
+  const job = { _id: 'job-id', reason: 'Retention', objectKey: 'private/key', attemptCount: 0 };
+  const document = {
+    _id: 'doc-id',
+    tutorId: tutor._id,
+    storageKey: job.objectKey,
+    status: 'Pending',
+    storageState: 'CleanupPending',
+    uploadedAt: oldDate,
+    retentionHoldRevision: 0,
+  };
+  const context = createService({
+    document,
+    claimedJob: job,
+    authorityHoldResponses: [false, true],
+  });
+
+  await context.service.runCleanupBatch();
+
+  assert.deepEqual(context.deletions, []);
+  assert.equal(context.cleanupJobs[0].$set.status, 'Pending');
 });
 
 for (const method of ['scheduleDocumentRetention', 'scheduleTutorDocumentRetention']) {
@@ -258,16 +303,46 @@ for (const method of ['scheduleDocumentRetention', 'scheduleTutorDocumentRetenti
   });
 }
 
+test('lawful hold placement conflicts after a deletion boundary is committed', async () => {
+  const context = createService({ deletionStarted: true });
+
+  await assert.rejects(context.service.placeLawfulRetentionHold({
+    tutorId: tutor._id,
+    authorityReference: 'order',
+    reason: 'Preserve the documents.',
+    actorUserId: 'admin-id',
+  }), {
+    code: 'RETENTION_DELETION_IN_PROGRESS',
+    statusCode: 409,
+  });
+
+  assert.equal(context.createdHolds.length, 0);
+  assert.equal(context.audit.length, 0);
+});
+
 test('failed hold audits roll back placement and release so both can be retried', async () => {
   let storedHold;
+  let storedRevision = 0;
   const audit = [];
   let failAudit = true;
   const service = createVerificationDocumentService({
     withDatabaseTransaction: async (callback) => {
-      const session = { hold: storedHold };
+      const session = { hold: storedHold, revision: storedRevision };
       const result = await callback(session);
       storedHold = session.hold;
+      storedRevision = session.revision;
       return result;
+    },
+    VerificationDocument: {
+      exists: async () => false,
+      updateMany: async (filter, update, options) => {
+        assert.deepEqual(filter, { tutorId: tutor._id, storageState: { $ne: 'Deleted' } });
+        assert.deepEqual(update, { $inc: { retentionHoldRevision: 1 } });
+        assert.ok(options.session);
+        const { session } = options;
+        session.revision += update.$inc.retentionHoldRevision;
+        return { matchedCount: 1, modifiedCount: 1 };
+      },
     },
     DocumentRetentionHold: {
       create: async ([hold], { session }) => {
@@ -293,16 +368,20 @@ test('failed hold audits roll back placement and release so both can be retried'
   const placement = { tutorId: tutor._id, authorityReference: 'order', reason: 'reason', actorUserId: 'admin-id' };
   await assert.rejects(service.placeLawfulRetentionHold(placement), /audit unavailable/);
   assert.equal(storedHold, undefined);
+  assert.equal(storedRevision, 0);
   failAudit = false;
   const hold = await service.placeLawfulRetentionHold(placement);
+  assert.equal(storedRevision, 1);
 
   const release = { holdId: hold._id, actorUserId: 'admin-id' };
   failAudit = true;
   await assert.rejects(service.releaseLawfulRetentionHold(release), /audit unavailable/);
   assert.equal(storedHold.releasedAt, undefined);
+  assert.equal(storedRevision, 1);
   failAudit = false;
   await service.releaseLawfulRetentionHold(release);
   assert.ok(storedHold.releasedAt instanceof Date);
+  assert.equal(storedRevision, 2);
   assert.deepEqual(audit.map(({ action }) => action), [
     'DOCUMENT_RETENTION_HOLD_PLACED:LawfulAuthority',
     'DOCUMENT_RETENTION_HOLD_RELEASED:LawfulAuthority',
