@@ -6,6 +6,7 @@ import createAuthModule from "../../src/modules/auth/index.js";
 import createParentProfileModule from "../../src/modules/parents/index.js";
 import createTutorProfileModule from "../../src/modules/tutors/index.js";
 import createAdminVerificationDocumentRoutes from "../../src/modules/tutor-verification/presentation/adminVerificationDocumentRoutes.js";
+import createAdminAccountRoutes from "../../src/modules/administration/presentation/adminAccountRoutes.js";
 
 let server;
 let baseUrl;
@@ -137,6 +138,20 @@ test("document router audits a non-administrator denial before the broad tutor a
   const adminTutorRoutes = express.Router();
   adminTutorRoutes.use(authenticate());
   adminTutorRoutes.use((_request, response) => response.sendStatus(403));
+  const administrationRoutes = createAdminAccountRoutes({
+    controller: {
+      listUsers() {},
+      getUser() {},
+      getWarnings() {},
+      issueWarning() {},
+      changeUserStatus() {},
+    },
+    authenticate,
+    authorizeRoles: (role) => (request, response, next) => {
+      if (request.auth?.role !== role) return response.sendStatus(403);
+      return next();
+    },
+  });
   const AuditLog = { create: async (entry) => { auditEntries.push(entry); } };
   const tutorVerificationAdminRoutes = createAdminVerificationDocumentRoutes({
     controller: { streamTutorDocument: (_request, response) => response.sendStatus(200) },
@@ -154,6 +169,7 @@ test("document router audits a non-administrator denial before the broad tutor a
     parentProfileRoutes: express.Router(),
     tutorProfileRoutes: express.Router(),
     tutorModule: { tutorRoutes, adminTutorRoutes },
+    administrationRoutes,
     tutorVerificationAdminRoutes,
     adminDashboardOrigin,
   });

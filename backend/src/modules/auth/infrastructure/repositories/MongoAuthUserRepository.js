@@ -22,6 +22,21 @@ function toAuthUserRecord(document, { includeCredentials = false } = {}) {
   return record;
 }
 
+function toAdministrativeAccountRecord(document) {
+  if (!document) return null;
+
+  return {
+    id: document._id.toString(),
+    fullName: document.fullName,
+    role: document.role,
+    status: document.status,
+    suspensionReason: document.suspensionReason,
+    suspendedUntil: document.suspendedUntil,
+    createdAt: document.createdAt,
+    updatedAt: document.updatedAt,
+  };
+}
+
 export default class MongoAuthUserRepository extends AuthUserRepository {
   constructor({ User }) {
     super();
@@ -43,6 +58,77 @@ export default class MongoAuthUserRepository extends AuthUserRepository {
   async findById(userId) {
     const document = await this.User.findById(userId);
     return toAuthUserRecord(document);
+  }
+
+  async reactivateExpiredSuspension(userId, now) {
+    const document = await this.User.findOneAndUpdate(
+      { _id: userId, status: 'suspended', suspendedUntil: { $lte: now } },
+      { $set: { status: 'active' }, $unset: { suspensionReason: 1, suspendedUntil: 1 } },
+      { new: true, runValidators: true },
+    );
+    return toAuthUserRecord(document);
+  }
+
+  async listForAdministration({ role, status, query, skip, limit }) {
+    const filter = {};
+    if (role) filter.role = role;
+    if (status) filter.status = status;
+    if (query) {
+      const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.fullName = { $regex: escapedQuery, $options: 'i' };
+    }
+
+    const [documents, total] = await Promise.all([
+      this.User.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.User.countDocuments(filter).exec(),
+    ]);
+
+    return {
+      items: documents.map(toAdministrativeAccountRecord),
+      total,
+    };
+  }
+
+  async findForAdministration(userId) {
+    const document = await this.User.findById(userId).lean().exec();
+    return toAdministrativeAccountRecord(document);
+  }
+
+  async changeAccountStatus(
+    userId,
+    { status, suspensionReason, suspendedUntil, expectedUpdatedAt },
+    { session } = {},
+  ) {
+    let query = this.User.findOne({ _id: userId, role: { $ne: 'administrator' } });
+    if (session && typeof query.session === 'function') query = query.session(session);
+    const document = await query;
+    if (!document) return null;
+    if (new Date(document.updatedAt).getTime() !== new Date(expectedUpdatedAt).getTime()) {
+      return { conflict: true };
+    }
+
+    document.status = status;
+    if (status === 'suspended') {
+      document.suspensionReason = suspensionReason;
+      document.suspendedUntil = suspendedUntil;
+    } else {
+      document.suspensionReason = undefined;
+      document.suspendedUntil = undefined;
+    }
+
+    try {
+      await document.save(session ? { session } : undefined);
+    } catch (error) {
+      if (error?.name === 'VersionError') return { conflict: true };
+      throw error;
+    }
+
+    return toAdministrativeAccountRecord(document);
   }
 
   async findPasswordCredentials(userId) {

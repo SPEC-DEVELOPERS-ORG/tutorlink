@@ -4,6 +4,7 @@ import createAuthModule from "./modules/auth/index.js";
 import createParentProfileModule from "./modules/parents/index.js";
 import createTutorProfileModule from "./modules/tutors/index.js";
 import createTutorVerificationModule from "./modules/tutor-verification/index.js";
+import createAdministrationModule from "./modules/administration/index.js";
 import createNotificationModule from "./modules/notifications/index.js";
 import createTutoringRequestModule from "./modules/tutoring-requests/index.js";
 
@@ -47,6 +48,12 @@ const tutorProfileModule = createTutorProfileModule({
   authorizeRoles: authModule.authorizeRoles,
   documentService: tutorVerificationModule.service,
 });
+const administrationModule = createAdministrationModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  accounts: authModule.administrativeAccounts,
+  withTransaction: withDatabaseTransaction,
+});
 const notificationModule = createNotificationModule();
 const tutoringRequestModule = createTutoringRequestModule({
   authenticate: authModule.authenticate,
@@ -61,6 +68,7 @@ const app = createApp({
   parentProfileRoutes: parentProfileModule.routes,
   tutorProfileRoutes: tutorProfileModule.routes,
   tutorModule: tutorProfileModule,
+  administrationRoutes: administrationModule.routes,
   tutorVerificationRoutes: tutorVerificationModule.routes,
   tutorVerificationAdminRoutes: tutorVerificationModule.adminRoutes,
   tutoringRequestRoutes: tutoringRequestModule.routes,

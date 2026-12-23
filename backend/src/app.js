@@ -62,6 +62,14 @@ export const handleAppError = (err, req, res, next) => {
     });
   }
 
+  if (err?.name === "AdministrationError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+    });
+  }
+
   if (err?.name === "ValidationError" || err?.name === "CastError") {
     return res.status(400).json({
       success: false,
@@ -129,6 +137,7 @@ export const createApp = ({
   scheduledCleanupRoutes,
   authModule,
   tutorModule,
+  administrationRoutes,
   adminDashboardOrigin,
   trustProxyHops = 0,
 }) => {
@@ -194,14 +203,17 @@ export const createApp = ({
   app.use("/api/v1/users", authModule.userAccountRoutes);
   app.use("/api/v1/parents", parentProfileRoutes);
   app.use("/api/v1/tutors", tutorProfileRoutes);
+  if (tutorVerificationAdminRoutes) {
+    app.use("/api/v1/admin/tutors", tutorVerificationAdminRoutes);
+  }
+  if (administrationRoutes) {
+    app.use("/api/v1/admin", administrationRoutes);
+  }
   if (tutorModule?.tutorRoutes) {
     app.use("/api/v1/tutors", tutorModule.tutorRoutes);
   }
   if (tutorVerificationRoutes) {
     app.use("/api/v1/tutors", tutorVerificationRoutes);
-  }
-  if (tutorVerificationAdminRoutes) {
-    app.use("/api/v1/admin/tutors", tutorVerificationAdminRoutes);
   }
   if (tutorModule?.adminTutorRoutes) {
     app.use("/api/v1/admin/tutors", tutorModule.adminTutorRoutes);

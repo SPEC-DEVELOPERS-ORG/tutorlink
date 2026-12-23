@@ -36,7 +36,7 @@ export default function createLoginUser({
       });
     }
 
-    const user = await userRepository.findByPhoneNumber(normalizedPhone);
+    let user = await userRepository.findByPhoneNumber(normalizedPhone);
     const passwordMatches = user
       ? await passwordHasher.verify(user.passwordHash, password)
       : await passwordHasher.verifyDummy(password);
@@ -46,6 +46,10 @@ export default function createLoginUser({
         code: 'INVALID_CREDENTIALS',
         message: 'Phone number or password is incorrect.',
       });
+    }
+
+    if (user.status === 'suspended' && userRepository.reactivateExpiredSuspension) {
+      user = await userRepository.reactivateExpiredSuspension(user.id, clock()) ?? user;
     }
 
     if (user.status !== 'active') {
