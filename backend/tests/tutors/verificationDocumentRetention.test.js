@@ -367,7 +367,7 @@ for (const method of ['scheduleDocumentRetention', 'scheduleTutorDocumentRetenti
       VerificationDocument: {
         updateOne: async (...args) => {
           if (args[1].$set.retentionDueAt) return schedule(...args);
-          assert.deepEqual(args, [{ _id: document._id }, { $set: { storageState: 'Available' } }, { session }]);
+          assert.deepEqual(args, [{ _id: document._id, retentionDeletionStartedAt: { $exists: false } }, { $set: { storageState: 'Available' } }, { session }]);
           calls.push('restore');
         },
         updateMany: schedule,
@@ -377,6 +377,12 @@ for (const method of ['scheduleDocumentRetention', 'scheduleTutorDocumentRetenti
         }),
       },
       StorageCleanupJob: {
+        updateOne: async (filter, update, options) => {
+          assert.equal(filter.objectKey, document.storageKey);
+          assert.equal(options.session, session);
+          calls.push('postpone');
+          return { modifiedCount: 1 };
+        },
         deleteOne: async (filter, options) => {
           assert.equal(filter.objectKey, document.storageKey);
           assert.equal(filter.reason, 'Retention');
@@ -387,7 +393,7 @@ for (const method of ['scheduleDocumentRetention', 'scheduleTutorDocumentRetenti
       },
     });
     await service[method]({ documentId: document._id, tutorId: tutor._id, dueAt, session });
-    assert.deepEqual(calls, ['deadline', 'cancel', 'restore']);
+    assert.deepEqual(calls, ['deadline', 'postpone', 'restore']);
   });
 }
 
