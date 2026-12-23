@@ -910,6 +910,8 @@ The MVP will support notifications for:
 
 - Request declined.
 
+- Pending request withdrawn by the parent (`RequestWithdrawn`).
+
 - Arrangement cancellation.
 
 - Pending request cancelled automatically because the tutor was suspended.
@@ -2310,7 +2312,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | FR-24 | The system shall confirm completion automatically when the other party has not responded within 7 days. | High | F. Arrangement status management |
 | FR-25 | The system shall let parents with an arrangement in the Completed state give a 1–5 star rating and optional written feedback, whether the arrangement was completed through mutual confirmation or automatic completion after seven full days without a response. | Medium | G. Ratings and reviews |
 | FR-26 | The system shall let administrators review and moderate reported or inappropriate reviews. | Medium | G. Ratings and reviews |
-| FR-27 | The system shall create in-app notifications for new requests, request acceptance or decline, arrangement cancellations, completion confirmation requests, completion rejection, automatic completion after 7 days, and availability of the review option; the app retrieves them from the API, with no push notifications in the MVP. | Medium | H. Notifications |
+| FR-27 | The system shall create in-app notifications for new requests, request acceptance or decline, parent withdrawal of a pending request, arrangement cancellations, completion confirmation requests, completion rejection, automatic completion after 7 days, and availability of the review option; the app retrieves them from the API, with no push notifications in the MVP. | Medium | H. Notifications |
 | FR-28 | The system shall let administrators view registered users and tutor profiles and view basic statistics: registered users, approved tutors and tutoring requests. | High | I. Administrative management |
 | FR-29 | The system shall let administrators suspend or deactivate user accounts. | High | I. Administrative management |
 | FR-30 | The system shall provide all administrator functions defined in FR-10 to FR-12, FR-26, FR-28 to FR-29, and FR-32 to FR-33 through a separate web dashboard that uses the same backend API; administrators shall not directly edit tutor-provided profile information. | High | I. Administrative management |

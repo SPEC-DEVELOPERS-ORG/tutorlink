@@ -374,7 +374,7 @@ This is a conceptual checklist, not a replacement for the complete database desi
 - [ ] **P0** Permit the parent to add the optional exact service address only after acceptance.
 - [ ] **P0** Hide the service address and revoke contact-detail access when the arrangement reaches a final status.
 - [ ] **P0** Allow one parent review per arrangement once its status is `Completed`, whether completion was confirmed by the other party or applied automatically after the seven-day no-response period. Include a 1–5 star rating and optional written feedback.
-- [ ] **P0** Implement in-app notification creation for the documented request, response, cancellation, completion, and review events.
+- [ ] **P0** Implement in-app notification creation for the documented request, response, parent-withdrawal, cancellation, completion, and review events.
 - [ ] **P0** Implement user reports and administrative moderation actions.
 - [ ] **P1** Implement audit events for sensitive operations and administrative decisions.
 - [ ] **P1** Document business-rule edge cases and ensure operations that may be retried are safe and idempotent.
@@ -557,7 +557,7 @@ Use this phase for the external services and scheduled operations included in th
 - [ ] **P0** Authorize every document read through the backend and stream the file without exposing a signed URL or storage key.
 - [ ] **P0** Ensure the Supabase Storage development bucket is private and not publicly accessible.
 - [ ] **P0** Implement in-app notifications through the backend notification module.
-- [ ] **P0** Define notification events for new requests, acceptance/decline, cancellation, completion confirmation, rejected completion, automatic completion, and review availability.
+- [ ] **P0** Define notification events for new requests, acceptance/decline, parent withdrawal of pending requests, cancellation, completion confirmation, rejected completion, automatic completion, and review availability.
 - [ ] **P1** Configure Cloudflare Workers and Cron Triggers for the scheduled automatic-completion process.
 - [ ] **P1** Configure the Worker to call a protected backend endpoint using a replaceable secret credential.
 - [ ] **P1** Configure the scheduled process to run initially every 15 minutes, without treating the schedule as a service keep-alive mechanism.

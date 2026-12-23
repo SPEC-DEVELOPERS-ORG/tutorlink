@@ -4,6 +4,8 @@ import createAuthModule from "./modules/auth/index.js";
 import createParentProfileModule from "./modules/parents/index.js";
 import createTutorProfileModule from "./modules/tutors/index.js";
 import createTutorVerificationModule from "./modules/tutor-verification/index.js";
+import createNotificationModule from "./modules/notifications/index.js";
+import createTutoringRequestModule from "./modules/tutoring-requests/index.js";
 
 import {
   connectDatabase,
@@ -45,6 +47,13 @@ const tutorProfileModule = createTutorProfileModule({
   authorizeRoles: authModule.authorizeRoles,
   documentService: tutorVerificationModule.service,
 });
+const notificationModule = createNotificationModule();
+const tutoringRequestModule = createTutoringRequestModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  getTutorEligibility: tutorProfileModule.getRequestEligibility,
+  requestNotifications: notificationModule.requestNotifications,
+});
 const app = createApp({
   isDatabaseConnected,
   readinessState,
@@ -53,6 +62,7 @@ const app = createApp({
   tutorProfileRoutes: tutorProfileModule.routes,
   tutorModule: tutorProfileModule,
   tutorVerificationRoutes: tutorVerificationModule.routes,
+  tutoringRequestRoutes: tutoringRequestModule.routes,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
