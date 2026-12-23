@@ -34,6 +34,13 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
   const revisionRoutes = createTutorRoutes({ controller, authenticate, authorizeRoles });
   const profileApiService = createTutorProfileApiService({ TutorProfile: TutorProfileModel });
   const tutorSearchService = createTutorSearchService({ TutorProfile: TutorProfileModel });
+  async function getRequestEligibility(userId) {
+    const [profile, user] = await Promise.all([
+      TutorProfileModel.findOne({ userId, approvalStatus: 'Approved' }).select('_id').lean().exec(),
+      UserModel.findOne({ _id: userId, role: 'tutor', status: 'active' }).select('_id').lean().exec(),
+    ]);
+    return profile && user ? { userId: String(user._id) } : null;
+  }
   const profileApiController = createTutorProfileApiController({ tutorProfileService: profileApiService, tutorSearchService });
   const profileApiRoutes = createTutorProfileApiRoutes({ controller: profileApiController, authenticate, authorizeRoles });
   return {
@@ -43,6 +50,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     controller,
     profileApiService,
     tutorSearchService,
+    getRequestEligibility,
     profileApiController,
   };
 }

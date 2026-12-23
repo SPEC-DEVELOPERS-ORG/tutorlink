@@ -1010,7 +1010,7 @@ TutorLink has no real-time messaging in the MVP. Backend modules create in-app n
 |---|---|
 | `request.created` | A parent submits a tutoring request |
 | `request.accepted` / `request.declined` | The tutor responds to a request |
-| `request.withdrawn` | The parent withdraws a Pending request |
+| `request.withdrawn` (`RequestWithdrawn`) | The parent withdraws a Pending request |
 | `request.cancelled` | Either party (or the system) cancels |
 | `request.completion_requested` | One party marks the arrangement completed |
 | `request.completion_rejected` | The other party rejects completion |
