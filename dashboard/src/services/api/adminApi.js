@@ -70,3 +70,79 @@ export async function getAdministratorStatistics() {
   const response = await apiRequest('/admin/statistics');
   return response?.data ?? null;
 }
+
+export async function getAdministratorUsers() {
+  const response = await apiRequest('/admin/users');
+  return response?.data ?? null;
+}
+
+export async function updateAdministratorUserStatus(userId, status, reason) {
+  const response = await apiRequest(`/admin/users/${encodeURIComponent(userId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reason }),
+  });
+  return response?.data ?? null;
+}
+
+export async function issueAdministratorWarning(userId, reason) {
+  const response = await apiRequest(`/admin/users/${encodeURIComponent(userId)}/warnings`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  return response?.data ?? null;
+}
+
+export async function getPendingTutorSubmissions() {
+  const response = await apiRequest('/admin/tutors/pending');
+  return response?.data ?? null;
+}
+
+export async function decideTutorSubmission(tutorId, decision, reason, submissionEventId) {
+  const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/approval`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision, reason, submissionEventId }),
+  });
+  return response?.data ?? null;
+}
+
+export async function decideTutorRevision(tutorId, decision, reason, submissionEventId) {
+  const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/revision`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision, reason, submissionEventId }),
+  });
+  return response?.data ?? null;
+}
+
+export async function getAdministratorTutorDocuments(tutorId) {
+  const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/documents`);
+  return response?.data ?? null;
+}
+
+export async function updateAdministratorCredentialStatus(tutorId, credentialStatus, reason) {
+  const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/verification`, {
+    method: 'PATCH',
+    body: JSON.stringify({ credentialStatus, reason }),
+  });
+  return response?.data ?? null;
+}
+
+export async function getAdministratorReports() {
+  const response = await apiRequest('/admin/reports');
+  return response?.data ?? null;
+}
+
+export async function decideAdministratorReport(reportId, decision, reason) {
+  const response = await apiRequest(`/admin/reports/${encodeURIComponent(reportId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision, reason }),
+  });
+  return response?.data ?? null;
+}
+
+export async function moderateAdministratorReview(reviewId, decision, reason) {
+  const response = await apiRequest(`/admin/reviews/${encodeURIComponent(reviewId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision, reason }),
+  });
+  return response?.data ?? null;
+}
