@@ -18,6 +18,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
   const audit = [];
   const appliedDocuments = [];
   const submittedDocumentMarks = [];
+  const rejectedDocumentRetentionSchedules = [];
   const profiles = {
     findByUserId: async () => profile,
     findById: async () => profile,
@@ -49,6 +50,9 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
       markDocumentsSubmitted: async (tutorId, documentIds, options) => {
         submittedDocumentMarks.push({ tutorId, documentIds, options });
       },
+      scheduleRetentionAfterRevisionRejection: async (tutorId, documentIds, options) => {
+        rejectedDocumentRetentionSchedules.push({ tutorId, documentIds, options });
+      },
       applyApprovedDocumentChanges: async (_tutorId, changes) => appliedDocuments.push(...changes),
     },
     withTransaction: async (work) => work({ id: 'session-1' }),
@@ -60,6 +64,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     audit,
     appliedDocuments,
     submittedDocumentMarks,
+    rejectedDocumentRetentionSchedules,
     userId,
     user,
     setDocuments(value) { currentDocuments = value; },
@@ -145,10 +150,22 @@ test('correction and resubmission reuse the revision and preserve submitted snap
 });
 
 test('rejected material revisions remain immutable history and leave published data unchanged', async () => {
-  const context = setup({ existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} } });
-  const revision = await context.service.update(context.userId, { institution: 'Proposed University' });
+  const context = setup({
+    existingProfile: { ...valid, _id: 'tutor-1', userId: 'user-1', approvalStatus: 'Approved', credentialStatus: 'Verified', publishedProfile: { ...valid, fullName: 'Aster Tutor' }, save: async () => {} },
+    documents: [{ id: 'unchanged-doc' }, { id: 'removed-doc' }, { id: 'added-doc' }, { id: 'replacement-doc' }],
+  });
+  const revision = await context.service.update(context.userId, { institution: 'Proposed University' }, [
+    { operation: 'remove', documentId: 'removed-doc' },
+    { operation: 'add', documentId: 'added-doc' },
+    { operation: 'replace', documentId: 'replacement-doc', replacementDocumentId: 'replacement-upload' },
+  ]);
   await context.service.submit(context.userId);
   const rejected = await decide(context, 'reject', 'Not supported by documents.');
+  assert.deepEqual(context.rejectedDocumentRetentionSchedules, [{
+    tutorId: 'tutor-1',
+    documentIds: ['added-doc', 'replacement-upload'],
+    options: { decidedAt: rejected.revision.reviewedAt, session: { id: 'session-1' } },
+  }]);
   assert.equal(rejected.revision._id, revision._id);
   assert.equal(rejected.revision.status, 'Rejected');
   assert.equal(rejected.profile.publishedProfile.institution, 'Jimma University');
