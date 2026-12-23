@@ -174,6 +174,32 @@ test('retention hooks schedule review, replacement, and tutor closure deletion 3
   assert.deepEqual(updates, Array(3).fill(new Date('2026-07-01T00:00:00.000Z')));
 });
 
+test('rejected submitted uploads get a deadline 30 days after the decision in the supplied session', async () => {
+  const tutorId = '65a000000000000000000020';
+  const uploadIds = ['65a000000000000000000021', '65a000000000000000000022'];
+  const session = { id: 'rejection-session' };
+  const updates = [];
+  const service = createVerificationDocumentService({
+    TutorProfile: {},
+    VerificationDocument: {
+      updateMany: async (...args) => { updates.push(args); return { modifiedCount: uploadIds.length }; },
+    },
+    StorageCleanupJob: {},
+    withDatabaseTransaction: async (callback) => callback(session),
+    storage: {},
+    maxUploadBytes: 10_485_760,
+  });
+  const decidedAt = new Date('2026-06-01T00:00:00.000Z');
+
+  await service.scheduleRetentionAfterRevisionRejection(tutorId, uploadIds, { decidedAt, session });
+
+  assert.deepEqual(updates, [[
+    { _id: { $in: uploadIds }, tutorId, status: 'Pending', storageState: 'Available' },
+    { $set: { retentionDueAt: new Date('2026-07-01T00:00:00.000Z') } },
+    { session },
+  ]]);
+});
+
 test('expired content is denied unless an active retention hold applies', async () => {
   const document = {
     _id: 'doc-id', tutorId: tutor._id, storageState: 'Available',
