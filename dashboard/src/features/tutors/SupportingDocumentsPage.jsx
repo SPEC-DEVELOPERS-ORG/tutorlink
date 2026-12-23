@@ -76,24 +76,19 @@ export default function SupportingDocumentsPage() {
     const id = documentId(document);
     if (!selectedId || !id) return;
     setError('');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
-      let response;
-      try {
-        response = await fetch(`${ENV.API_BASE_URL}/admin/tutors/${encodeURIComponent(selectedId)}/documents/${encodeURIComponent(id)}/content`, {
-          credentials: 'include',
-          headers: {
-            Accept: 'application/pdf,image/*',
-            'x-client-type': 'dashboard',
-            ...(dashboardSession.getAccessToken() ? { Authorization: `Bearer ${dashboardSession.getAccessToken()}` } : {}),
-            ...(dashboardSession.getCsrfToken() ? { 'x-csrf-token': dashboardSession.getCsrfToken() } : {}),
-          },
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
+      const response = await fetch(`${ENV.API_BASE_URL}/admin/tutors/${encodeURIComponent(selectedId)}/documents/${encodeURIComponent(id)}/content`, {
+        credentials: 'include',
+        headers: {
+          Accept: 'application/pdf,image/*',
+          'x-client-type': 'dashboard',
+          ...(dashboardSession.getAccessToken() ? { Authorization: `Bearer ${dashboardSession.getAccessToken()}` } : {}),
+          ...(dashboardSession.getCsrfToken() ? { 'x-csrf-token': dashboardSession.getCsrfToken() } : {}),
+        },
+        signal: controller.signal,
+      });
       if (!response.ok) {
         const message = await response.text();
         let detail = message;
@@ -108,6 +103,8 @@ export default function SupportingDocumentsPage() {
       });
     } catch (requestError) {
       setError(requestError.name === 'AbortError' ? 'The document request timed out.' : requestError.message || 'Unable to open this document.');
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -157,7 +154,7 @@ export default function SupportingDocumentsPage() {
                   <td data-label="Submitted">{document.createdAt ? new Date(document.createdAt).toLocaleString() : '—'}</td>
                   <td data-label="Review"><Button variant="secondary" onClick={() => void openDocument(document)}>Open document</Button></td>
                 </tr>
-              )}</tbody>
+              ))}</tbody>
             </table>
           </div>
           <div className="admin-row-actions" style={{ marginTop: '1rem' }}>
