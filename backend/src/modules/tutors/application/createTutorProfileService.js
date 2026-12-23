@@ -33,6 +33,14 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
       credentialFields.has(field) && JSON.stringify(revision.proposedProfile[field]) !== JSON.stringify(revision.baseProfile?.[field]),
     ) || (revision.documentChanges?.length ?? 0) > 0;
   }
+  function hasDocumentsAfterChanges({ current, changes }) {
+    const retiredIds = new Set(changes
+      .filter((change) => change.operation === 'remove' || change.operation === 'replace')
+      .map((change) => String(change.documentId).toLowerCase()));
+    const retainedDocuments = current.filter((document) => !retiredIds.has(String(document.id).toLowerCase()));
+    const hasAddedDocuments = changes.some((change) => change.operation === 'add' || change.operation === 'replace');
+    return retainedDocuments.length > 0 || hasAddedDocuments;
+  }
   function revisionSnapshot(profile, fullName, overrides = {}) {
     return { ...profileSnapshot(profile), fullName, ...overrides };
   }
@@ -66,7 +74,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     if (revision) {
       if (!['Draft', 'CorrectionRequested'].includes(revision.status)) fail('INVALID_PROFILE_STATE', 'The current revision cannot be edited.', 409);
       revision.proposedProfile = { ...revision.proposedProfile, ...withoutRevisionFields(input), ...(input.fullName !== undefined ? { fullName: input.fullName } : {}) };
-      revision.documentChanges = documentChanges.length ? documentChanges : revision.documentChanges;
+      if (documentChanges !== undefined) revision.documentChanges = documentChanges;
       await profiles.saveRevision(revision, { session });
       return revision;
     }
@@ -78,7 +86,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
   async function submitRevision(profile, revision, actorUserId, session) {
     if (!['Draft', 'CorrectionRequested'].includes(revision.status)) fail('INVALID_PROFILE_STATE', 'This revision cannot be submitted in its current state.', 409);
     const documentState = await validateDocuments(profile, revision.documentChanges, session);
-    validateForSubmission(revision.proposedProfile, documentState.current.length > 0 || documentState.changes.some((change) => change.operation === 'add' || change.operation === 'replace'));
+    validateForSubmission(revision.proposedProfile, hasDocumentsAfterChanges(documentState));
     const eventType = revision.revisionEvents.some((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED') ? 'RESUBMITTED' : 'SUBMITTED';
     revision.status = 'Submitted';
     revision.submittedAt = clock();
@@ -93,22 +101,34 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     await profiles.save(profile, { session });
     return { revision, event };
   }
-  async function finalizeRevision(actorUserId, profileId, decision, reason) {
+  async function finalizeRevision(actorUserId, profileId, decision, reason, expectedSubmissionEventId) {
     if (!['approve', 'reject', 'requestChanges'].includes(decision)) fail('VALIDATION_FAILED', 'Decision must be approve, reject, or requestChanges.');
+    if (!expectedSubmissionEventId) fail('SUBMISSION_EVENT_REQUIRED', 'Reload the pending revision and include its latest submissionEventId.', 400);
     return withTransaction(async (session) => {
       const profile = await profiles.findById(profileId, { session });
       if (!profile) fail('RESOURCE_NOT_FOUND', 'Tutor profile was not found.', 404);
       const revision = await currentRevision(profile, { session });
       if (!revision || revision.status !== 'Submitted') fail('INVALID_PROFILE_STATE', 'No submitted revision is awaiting review.', 409);
+      const latestSubmission = [...revision.revisionEvents].reverse().find((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED');
+      if (!latestSubmission || String(latestSubmission._id) !== String(expectedSubmissionEventId)) {
+        fail('STALE_REVISION', 'This submission has changed. Reload the pending revision before deciding.', 409);
+      }
       const user = await users.findById(profile.userId, { session });
       if (!user) fail('RESOURCE_NOT_FOUND', 'Tutor account was not found.', 404);
       if (decision === 'approve') {
-        await validateDocuments(profile, revision.documentChanges, session);
+        const documentState = await validateDocuments(profile, revision.documentChanges, session);
+        validateForSubmission(revision.proposedProfile, hasDocumentsAfterChanges(documentState));
         if (revision.documentChanges.length) await documents.applyApprovedDocumentChanges(profile._id, revision.documentChanges, { session });
-        const fields = withoutRevisionFields(revision.proposedProfile);
+        const proposedFields = withoutRevisionFields(revision.proposedProfile);
+        const fields = revision.revisionType === 'InitialSubmission'
+          ? proposedFields
+          : Object.fromEntries(Object.entries(proposedFields).filter(([field, value]) =>
+            materialFields.includes(field)
+              && JSON.stringify(value) !== JSON.stringify(revision.baseProfile?.[field]),
+          ));
         for (const [field, value] of Object.entries(fields)) profile[field] = value;
-        if (revision.proposedProfile.fullName !== undefined) user.fullName = revision.proposedProfile.fullName;
-        profile.publishedProfile = { ...fields, fullName: user.fullName, ratingAvg: profile.ratingAvg ?? 0, ratingCount: profile.ratingCount ?? 0 };
+        if (revision.proposedProfile.fullName !== undefined && JSON.stringify(revision.proposedProfile.fullName) !== JSON.stringify(revision.baseProfile?.fullName)) user.fullName = revision.proposedProfile.fullName;
+        profile.publishedProfile = { ...profileSnapshot(profile), fullName: user.fullName };
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Approved';
         revision.status = 'Approved';
       } else if (decision === 'reject') {
@@ -151,10 +171,10 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
       return profiles.create({ ...withoutRevisionFields(input), userId, approvalStatus: 'Draft', credentialStatus: 'None' });
     },
     async getMine(userId) { return own(userId); },
-    async update(userId, input, documentChanges = []) {
-      validateDocumentChanges(documentChanges);
+    async update(userId, input, documentChanges) {
+      if (documentChanges !== undefined) validateDocumentChanges(documentChanges);
       validateProfileInput(input, { partial: true });
-      if (!Object.keys(input).length && !documentChanges.length) fail('VALIDATION_FAILED', 'At least one profile field or document change is required.');
+      if (!Object.keys(input).length && documentChanges === undefined) fail('VALIDATION_FAILED', 'At least one profile field or document change is required.');
       return withTransaction(async (session) => {
         const options = { session };
         const profile = await own(userId, options);
@@ -162,14 +182,17 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         const user = await users.findById(userId, options);
         if (!user) fail('RESOURCE_NOT_FOUND', 'Tutor account was not found.', 404);
         const activeRevision = await currentRevision(profile, options);
-        if (activeRevision?.revisionType === 'InitialSubmission' && activeRevision.status === 'CorrectionRequested') {
+        if (activeRevision?.revisionType === 'InitialSubmission' && ['Draft', 'CorrectionRequested'].includes(activeRevision.status)) {
           activeRevision.proposedProfile = { ...activeRevision.proposedProfile, ...withoutRevisionFields(input), ...(input.fullName !== undefined ? { fullName: input.fullName } : {}) };
-          if (documentChanges.length) activeRevision.documentChanges = documentChanges;
+          if (documentChanges !== undefined) activeRevision.documentChanges = documentChanges;
           await profiles.saveRevision(activeRevision, options);
           return activeRevision;
         }
+        if (documentChanges !== undefined && activeRevision?.status === 'Submitted') fail('INVALID_PROFILE_STATE', 'Submitted document changes cannot be edited.', 409);
+        const editableActiveRevision = activeRevision && ['Draft', 'CorrectionRequested'].includes(activeRevision.status);
+        if (!Object.keys(input).length && documentChanges?.length === 0 && !editableActiveRevision) fail('VALIDATION_FAILED', 'There is no editable revision to clear document changes from.');
         const changed = Object.keys(input).filter((key) => key === 'fullName' ? input[key] !== user.fullName : JSON.stringify(profile[key]) !== JSON.stringify(input[key]));
-        const material = changed.some((key) => materialFields.includes(key)) || documentChanges.length > 0;
+        const material = changed.some((key) => materialFields.includes(key)) || (documentChanges?.length ?? 0) > 0 || (documentChanges !== undefined && editableActiveRevision);
         if ((material && ['Approved', 'ChangesRequested'].includes(profile.approvalStatus)) || (input.fullName !== undefined && input.fullName !== user.fullName)) {
           if (profile.approvalStatus === 'Approved') {
             const immediate = Object.fromEntries(changed.filter((field) => !materialFields.includes(field)).map((field) => [field, input[field]]));
@@ -194,6 +217,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         if (profile.approvalStatus === 'Suspended' || profile.approvalStatus === 'Submitted') fail('INVALID_PROFILE_STATE', 'The profile cannot be submitted from its current state.', 409);
         let revision = await currentRevision(profile, { session });
         if (!revision) {
+          if (profile.approvalStatus === 'Approved') fail('INVALID_PROFILE_STATE', 'Create a material profile revision before submitting an approved profile.', 409);
           const proposedProfile = revisionSnapshot(profile, user.fullName);
           const docs = await validateDocuments(profile, [], session);
           validateForSubmission(proposedProfile, docs.current.length > 0);
@@ -225,14 +249,31 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     },
     async reviewStatus(userId) {
       const profile = await profiles.findByUserId(userId);
-      return profile ? { approvalStatus: profile.approvalStatus, credentialStatus: profile.credentialStatus } : { approvalStatus: 'Draft', credentialStatus: 'None' };
+      if (!profile) return { approvalStatus: 'Draft', credentialStatus: 'None', revision: null };
+      const revision = await currentRevision(profile, {});
+      return {
+        approvalStatus: profile.approvalStatus,
+        credentialStatus: profile.credentialStatus,
+        revision: revision ? {
+          id: revision._id,
+          revisionNumber: revision.revisionNumber,
+          status: revision.status,
+          submittedAt: revision.submittedAt,
+          reviewedAt: revision.reviewedAt,
+          decisionReason: revision.decisionReason,
+        } : null,
+      };
     },
     async pending() {
       const revisions = await profiles.findPending();
       return revisions.filter((revision) => revision.tutorId && String(revision.tutorId.currentRevisionId) === String(revision._id))
-        .map((revision) => ({ profile: revision.tutorId, revision }));
+        .map((revision) => ({
+          profile: revision.tutorId,
+          revision,
+          submissionEventId: [...revision.revisionEvents].reverse().find((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED')?._id,
+        }));
     },
-    async decide(actorUserId, id, action, reason) { return finalizeRevision(actorUserId, id, action, reason); },
-    async decideRevision(actorUserId, id, action, reason) { return finalizeRevision(actorUserId, id, action, reason); },
+    async decide(actorUserId, id, action, reason, expectedSubmissionEventId) { return finalizeRevision(actorUserId, id, action, reason, expectedSubmissionEventId); },
+    async decideRevision(actorUserId, id, action, reason, expectedSubmissionEventId) { return finalizeRevision(actorUserId, id, action, reason, expectedSubmissionEventId); },
   };
 }

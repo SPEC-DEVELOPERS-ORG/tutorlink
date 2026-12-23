@@ -182,6 +182,7 @@ const config = {
     url: process.env.SUPABASE_URL || "",
     serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
     bucketName: process.env.SUPABASE_STORAGE_BUCKET || "",
+    maxUploadBytes: parseOptionalInteger("DOCUMENT_MAX_UPLOAD_BYTES"),
   },
 
   scheduler: {

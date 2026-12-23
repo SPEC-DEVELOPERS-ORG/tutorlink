@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
+import { tutorCategories } from '../../domain/tutorProfileValues.js';
 
 const { Schema } = mongoose;
 
@@ -15,12 +16,6 @@ const daysOfWeek = [
 const MAX_AVAILABILITY_WINDOWS = 28;
 const MAX_WINDOWS_PER_DAY = 4;
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const tutorCategories = [
-  'CurrentUniversityStudent',
-  'UniversityGraduate',
-  'QualifiedTeacher',
-];
-
 function isOptionalObject(value) {
   return (
     value == null ||
