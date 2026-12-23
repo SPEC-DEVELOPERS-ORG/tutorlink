@@ -17,6 +17,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
   let revisionSequence = 0;
   const audit = [];
   const appliedDocuments = [];
+  const submittedDocumentMarks = [];
   const profiles = {
     findByUserId: async () => profile,
     findById: async () => profile,
@@ -45,6 +46,9 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     documents: {
       getTutorDocuments: async () => currentDocuments,
       validatePendingDocumentChanges: async () => {},
+      markDocumentsSubmitted: async (tutorId, documentIds, options) => {
+        submittedDocumentMarks.push({ tutorId, documentIds, options });
+      },
       applyApprovedDocumentChanges: async (_tutorId, changes) => appliedDocuments.push(...changes),
     },
     withTransaction: async (work) => work({ id: 'session-1' }),
@@ -55,6 +59,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     revisions,
     audit,
     appliedDocuments,
+    submittedDocumentMarks,
     userId,
     user,
     setDocuments(value) { currentDocuments = value; },
@@ -92,6 +97,11 @@ test('initial submission creates a revision and approval publishes without verif
   const result = await context.service.submit(context.userId);
   assert.equal(result.revision.status, 'Submitted');
   assert.equal(result.profile.approvalStatus, 'Submitted');
+  assert.deepEqual(context.submittedDocumentMarks[0], {
+    tutorId: 'tutor-1',
+    documentIds: ['doc-1'],
+    options: { submittedAt: result.revision.submittedAt, session: { id: 'session-1' } },
+  });
   const decision = await decide(context, 'approve', undefined, result.revision);
   assert.equal(decision.profile.approvalStatus, 'Approved');
   assert.equal(decision.profile.credentialStatus, 'Pending');
@@ -154,6 +164,7 @@ test('document changes validate operation shape and do not publish before approv
   assert.equal(revision.documentChanges[0].operation, 'remove');
   assert.deepEqual(context.appliedDocuments, []);
   await context.service.submit(context.userId);
+  assert.deepEqual(context.submittedDocumentMarks.at(-1).documentIds, ['doc-2']);
   await decide(context, 'approve');
   assert.deepEqual(context.appliedDocuments, [{ operation: 'remove', documentId: 'doc-1' }]);
   assert.equal(context.profile.credentialStatus, 'Pending');

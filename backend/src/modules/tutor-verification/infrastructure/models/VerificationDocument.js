@@ -21,6 +21,7 @@ const verificationDocumentSchema = new mongoose.Schema(
       enum: ['Uploading', 'Available', 'CleanupPending', 'Deleted'],
     },
     uploadedAt: Date,
+    retentionSubmittedAt: Date,
     retentionDueAt: Date,
     retentionDeletionStartedAt: { type: Date, select: false },
     retentionHoldRevision: { type: Number, default: 0, select: false },

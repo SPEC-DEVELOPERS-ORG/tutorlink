@@ -42,7 +42,11 @@ function dueRetentionFilter(now) {
       {
         retentionDueAt: { $exists: false },
         $or: [
-          { status: 'Pending', uploadedAt: { $lte: cutoff } },
+          {
+            status: 'Pending',
+            retentionSubmittedAt: { $exists: false },
+            uploadedAt: { $lte: cutoff },
+          },
           { status: { $in: ['Verified', 'Rejected'] }, decidedAt: { $lte: cutoff } },
         ],
       },
@@ -230,7 +234,7 @@ export default function createVerificationDocumentService({
       tutorId,
       storageState: 'Available',
     })
-      .select('_id tutorId documentType status storageState uploadedAt decidedAt retentionDueAt')
+      .select('_id tutorId documentType status storageState uploadedAt decidedAt retentionDueAt retentionSubmittedAt')
       .session(session ?? null)
       .lean()
       .exec();
@@ -253,6 +257,37 @@ export default function createVerificationDocumentService({
       if (isExpiredForProfileReview(document) && !retentionHoldActive) {
         fail('DOCUMENT_NOT_ELIGIBLE', 'An expired document cannot support this profile revision.', 409);
       }
+    }
+  }
+
+  async function markDocumentsSubmitted(tutorId, documentIds, { submittedAt, session } = {}) {
+    validateTutorId(tutorId);
+    if (!session) fail('TRANSACTION_REQUIRED', 'Submitting document use requires a MongoDB transaction.', 500);
+    if (!Array.isArray(documentIds) || !documentIds.length || !(submittedAt instanceof Date) || Number.isNaN(submittedAt.getTime())) {
+      fail('VALIDATION_FAILED', 'Submitted documents and a valid submission date are required.');
+    }
+    const ids = [...new Set(documentIds.map((id, index) => canonicalDocumentId(id, `documentIds[${index}]`)))];
+    const documents = await VerificationDocument.find({
+      _id: { $in: ids },
+      tutorId,
+      storageState: 'Available',
+    })
+      .select('_id retentionSubmittedAt')
+      .session(session)
+      .lean()
+      .exec();
+    if (documents.length !== ids.length) {
+      fail('DOCUMENT_NOT_AVAILABLE', 'One or more submitted documents are unavailable.', 404);
+    }
+    const unmarkedIds = documents
+      .filter((document) => !document.retentionSubmittedAt)
+      .map((document) => document._id);
+    if (unmarkedIds.length) {
+      await VerificationDocument.updateMany(
+        { _id: { $in: unmarkedIds }, tutorId, storageState: 'Available', retentionSubmittedAt: { $exists: false } },
+        { $set: { retentionSubmittedAt: submittedAt } },
+        { session },
+      );
     }
   }
 
@@ -369,7 +404,7 @@ export default function createVerificationDocumentService({
 
   function documentRetentionDeadline(document) {
     if (document.retentionDueAt) return document.retentionDueAt;
-    if (document.status === 'Pending' && document.uploadedAt) {
+    if (document.status === 'Pending' && !document.retentionSubmittedAt && document.uploadedAt) {
       return new Date(document.uploadedAt.getTime() + documentRetentionMs);
     }
     if (['Verified', 'Rejected'].includes(document.status) && document.decidedAt) {
@@ -693,7 +728,7 @@ export default function createVerificationDocumentService({
       let document;
       try {
         document = await VerificationDocument.findOne({ storageKey: job.objectKey })
-          .select('tutorId status uploadedAt decidedAt retentionDueAt').lean().exec();
+          .select('tutorId status uploadedAt decidedAt retentionDueAt retentionSubmittedAt').lean().exec();
         if (document && await hasActiveRetentionHold(document.tutorId)) {
           await StorageCleanupJob.updateOne(
             claim,
@@ -718,7 +753,7 @@ export default function createVerificationDocumentService({
               : null;
             if (claimQuery && !await claimQuery) return false;
             const currentQuery = VerificationDocument.findOne({ storageKey: job.objectKey })
-              .select('tutorId status uploadedAt decidedAt retentionDueAt +retentionDeletionStartedAt +retentionHoldRevision');
+              .select('tutorId status uploadedAt decidedAt retentionDueAt retentionSubmittedAt +retentionDeletionStartedAt +retentionHoldRevision');
             const current = await inSession(currentQuery, session).lean().exec();
             if (!current) return true;
             if (current.retentionDeletionStartedAt) return true;
@@ -854,6 +889,7 @@ export default function createVerificationDocumentService({
     uploadOwnDocument,
     getTutorDocuments,
     validatePendingDocumentChanges,
+    markDocumentsSubmitted,
     applyApprovedDocumentChanges,
     getOwnDocumentContent,
     getTutorDocumentContent,

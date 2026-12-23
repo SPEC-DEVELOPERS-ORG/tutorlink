@@ -220,6 +220,20 @@ test('retention fallback timestamps apply only when retentionDueAt is absent', a
   assert.deepEqual(filter.$or[0], { retentionDueAt: { $lte: new Date('2026-06-01T00:00:00.000Z') } });
   assert.deepEqual(filter.$or[1].retentionDueAt, { $exists: false });
   assert.equal(filter.$or[1].$or[0].uploadedAt.$lte.toISOString(), '2026-05-02T00:00:00.000Z');
+  assert.deepEqual(filter.$or[1].$or[0].retentionSubmittedAt, { $exists: false });
+});
+
+test('submitted Pending documents do not use the unsubmitted-upload retention fallback', async () => {
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageState: 'Available',
+    storageKey: 'private/key', status: 'Pending', uploadedAt: oldDate,
+    retentionSubmittedAt: oldDate,
+  };
+  const context = createService({ document });
+
+  await context.service.getOwnDocumentContent('user-id', 'doc-id');
+  await context.service.getTutorDocumentContent(tutor._id, 'doc-id', 'admin-id');
+  assert.equal(context.downloads(), 2);
 });
 
 test('retention enqueue failure leaves document available for a later batch', async () => {
