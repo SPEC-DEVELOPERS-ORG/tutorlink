@@ -60,3 +60,34 @@ test('auth module requires the outstanding password, cookie, and revocation conf
     assert.throws(() => createAuthModule({ config: validConfig(override) }), TypeError);
   }
 });
+
+test('auth module returns request contact data without phone numbers for deactivated accounts', async () => {
+  const selected = [];
+  const accounts = new Map([
+    ['active-user', { fullName: 'Active Example', phoneNumber: '+251911111111', status: 'active' }],
+    ['deactivated-user', { fullName: 'Former Example', phoneNumber: '+251922222222', status: 'deactivated' }],
+  ]);
+  const User = {
+    findById(id) {
+      return {
+        select(fields) {
+          selected.push(fields);
+          return this;
+        },
+        lean() { return this; },
+        exec: async () => accounts.get(String(id)) ?? null,
+      };
+    },
+  };
+  const authModule = createAuthModule({ config: validConfig(), models: { User } });
+
+  assert.deepEqual(await authModule.getRequestContactDetails('active-user'), {
+    fullName: 'Active Example',
+    phoneNumber: '+251911111111',
+  });
+  assert.deepEqual(await authModule.getRequestContactDetails('deactivated-user'), {
+    fullName: 'Former Example',
+  });
+  assert.equal(await authModule.getRequestContactDetails('missing-user'), null);
+  assert.deepEqual(selected, ['+phoneNumber fullName status', '+phoneNumber fullName status', '+phoneNumber fullName status']);
+});
