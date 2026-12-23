@@ -414,11 +414,8 @@ export default function createVerificationDocumentService({
   }
 
   function isExpiredForProfileReview(document, now = new Date()) {
-    if (document.retentionDueAt) return document.retentionDueAt <= now;
-    if (['Verified', 'Rejected'].includes(document.status) && document.decidedAt) {
-      return new Date(document.decidedAt.getTime() + documentRetentionMs) <= now;
-    }
-    return false;
+    const deadline = documentRetentionDeadline(document);
+    return Boolean(deadline && deadline <= now);
   }
 
   async function getOwnDocumentContent(userId, documentId) {
