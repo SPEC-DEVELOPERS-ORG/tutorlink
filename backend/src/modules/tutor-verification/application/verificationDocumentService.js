@@ -666,6 +666,8 @@ export default function createVerificationDocumentService({
 
   async function runCleanupBatch({ now = new Date(), limit = 25 } = {}) {
     const due = dueRetentionFilter(now);
+    let processed = 0;
+    let deferred = 0;
     const unreconciled = await StorageCleanupJob.find({
       status: 'NeedsReview',
       lastErrorCode: 'CLEANUP_FINALIZATION_FAILED',
@@ -763,8 +765,6 @@ export default function createVerificationDocumentService({
       }
     }
 
-    let processed = 0;
-    let deferred = 0;
     while (processed < limit) {
       const claimTime = new Date();
       const claimToken = randomUUID();
