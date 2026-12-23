@@ -151,6 +151,15 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Approved';
         revision.status = 'Approved';
       } else if (decision === 'reject') {
+        const rejectedUploadIds = revision.documentChanges.flatMap((change) =>
+          change.operation === 'add' ? [change.documentId]
+            : change.operation === 'replace' ? [change.replacementDocumentId] : [],
+        );
+        await documents.scheduleRetentionAfterRevisionRejection(
+          profile._id,
+          rejectedUploadIds,
+          { decidedAt: clock(), session },
+        );
         revision.status = 'Rejected';
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Rejected';
       } else {
