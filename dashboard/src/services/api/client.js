@@ -40,7 +40,7 @@ async function readJson(response) {
   }
 }
 
-async function attemptRequest(path, options, accessToken, csrfToken) {
+async function attemptRequest(path, options, accessToken, csrfToken, rawResponse = false) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
   try {
@@ -57,7 +57,7 @@ async function attemptRequest(path, options, accessToken, csrfToken) {
       },
       signal: controller.signal,
     });
-    return { response, body: await readJson(response) };
+    return { response, body: rawResponse && response.ok ? null : await readJson(response) };
   } finally {
     clearTimeout(timeout);
   }
@@ -98,7 +98,7 @@ function renewAdministratorSession(session) {
 
 export async function apiRequest(path, options = {}) {
   try {
-    const { skipSessionRefresh, sessionOwner, ...requestOptions } = options;
+    const { skipSessionRefresh, sessionOwner, rawResponse = false, ...requestOptions } = options;
     const session = sessionOwner || {
       accessToken: dashboardSession.getAccessToken(),
       csrfToken: dashboardSession.getCsrfToken(),
@@ -108,6 +108,7 @@ export async function apiRequest(path, options = {}) {
       requestOptions,
       session.accessToken,
       session.csrfToken,
+      rawResponse,
     );
 
     if (
@@ -136,6 +137,7 @@ export async function apiRequest(path, options = {}) {
             requestOptions,
             refreshed.accessToken,
             refreshed.csrfToken,
+            rawResponse,
           ));
         }
       } catch (refreshError) {
@@ -156,7 +158,7 @@ export async function apiRequest(path, options = {}) {
       throw error;
     }
 
-    return body;
+    return rawResponse ? response : body;
   } catch (error) {
     if (error.name === 'AbortError') {
       const timeoutError = new Error('The request timed out. Please try again.');

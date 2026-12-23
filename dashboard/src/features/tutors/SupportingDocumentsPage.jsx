@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ENV } from '../../config/env';
-import { dashboardSession } from '../../services/api/client';
+import { apiRequest } from '../../services/api/client';
 import { getPendingTutorSubmissions, getAdministratorTutorDocuments, updateAdministratorCredentialStatus } from '../../services/api/adminApi';
 import Button from '../../components/ui/Button';
 import ConfirmModal from '../../components/ui/ConfirmModal';
@@ -42,6 +41,7 @@ export default function SupportingDocumentsPage() {
       const values = [...byUser.values()];
       setTutors(values);
       setSelectedId((current) => values.some((entry) => String(userId(entry)) === current) ? current : String(userId(values[0]) || ''));
+      return values;
     } catch (requestError) {
       setTutors([]);
       setError(requestError.message || 'Unable to load tutor document reviews.');
@@ -83,18 +83,10 @@ export default function SupportingDocumentsPage() {
     const tutorId = selectedId;
     const requestId = ++documentRequestId.current;
     setError('');
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
     try {
-      const response = await fetch(`${ENV.API_BASE_URL}/admin/tutors/${encodeURIComponent(tutorId)}/documents/${encodeURIComponent(id)}/content`, {
-        credentials: 'include',
-        headers: {
-          Accept: 'application/pdf,image/*',
-          'x-client-type': 'dashboard',
-          ...(dashboardSession.getAccessToken() ? { Authorization: `Bearer ${dashboardSession.getAccessToken()}` } : {}),
-          ...(dashboardSession.getCsrfToken() ? { 'x-csrf-token': dashboardSession.getCsrfToken() } : {}),
-        },
-        signal: controller.signal,
+      const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/documents/${encodeURIComponent(id)}/content`, {
+        headers: { Accept: 'application/pdf,image/*' },
+        rawResponse: true,
       });
       if (!response.ok) {
         const message = await response.text();
@@ -110,9 +102,7 @@ export default function SupportingDocumentsPage() {
         return nextPreview;
       });
     } catch (requestError) {
-      if (requestId === documentRequestId.current) setError(requestError.name === 'AbortError' ? 'The document request timed out.' : requestError.message || 'Unable to open this document.');
-    } finally {
-      clearTimeout(timeout);
+      if (requestId === documentRequestId.current) setError(requestError.message || 'Unable to open this document.');
     }
   }
 
@@ -135,8 +125,9 @@ export default function SupportingDocumentsPage() {
         reviewedDocuments,
         selectedTutor?.profile?.credentialStatus || null,
       );
+      const refreshedTutors = await loadTutors();
       setAction(null);
-      await loadDocuments();
+      if (refreshedTutors?.some((entry) => String(userId(entry)) === selectedId)) await loadDocuments();
     } catch (requestError) {
       setActionError(requestError.message || 'Credential status was not updated.');
     } finally {

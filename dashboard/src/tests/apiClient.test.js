@@ -196,4 +196,29 @@ describe('dashboard API client', () => {
 
     await expect(apiRequest('/auth/me')).rejects.toMatchObject({ status: 401, code: 'INVALID_REFRESH_TOKEN' });
   });
+
+  test('renews the session for raw protected document responses', async () => {
+    dashboardSession.setAccessToken('expired-access-token');
+    dashboardSession.setCsrfToken('expired-csrf-token');
+    const fetchMock = vi.fn(async (url, options) => {
+      if (url.endsWith('/auth/refresh')) return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({ data: { accessToken: 'renewed-access-token', csrfToken: 'renewed-csrf-token' } }),
+        headers: new Headers(),
+      };
+      if (options.headers.Authorization === 'Bearer expired-access-token') return {
+        ok: false, status: 401, text: async () => JSON.stringify({ code: 'AUTHENTICATION_REQUIRED' }), headers: new Headers(),
+      };
+      return { ok: true, status: 200, blob: async () => new Blob(['document']), headers: new Headers({ 'content-type': 'application/pdf' }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await apiRequest('/admin/tutors/tutor-1/documents/doc-1/content', {
+      headers: { Accept: 'application/pdf,image/*' }, rawResponse: true,
+    });
+    expect(response.ok).toBe(true);
+    await expect(response.blob()).resolves.toBeInstanceOf(Blob);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer renewed-access-token');
+  });
 });
