@@ -5,6 +5,7 @@ const notificationEventTypes = [
   'NewTutoringRequest',
   'RequestAccepted',
   'RequestDeclined',
+  'RequestWithdrawn',
   'ArrangementCancelled',
   'PendingRequestCancelledForTutorSuspension',
   'SuspensionReviewOutcome',
