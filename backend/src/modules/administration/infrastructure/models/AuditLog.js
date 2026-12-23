@@ -3,11 +3,19 @@ import { configureSerialization } from '../../../../shared/infrastructure/databa
 
 const auditLogSchema = new mongoose.Schema(
   {
+    actorType: {
+      type: String,
+      required: true,
+      default: 'User',
+      enum: ['User', 'System'],
+    },
     actorUserId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required() { return this.actorType === 'User'; },
     },
+    tutorId: { type: mongoose.Schema.Types.ObjectId, ref: 'TutorProfile' },
+    reason: { type: String, trim: true },
     action: { type: String, required: true },
     targetType: { type: String, required: true },
     targetId: { type: mongoose.Schema.Types.ObjectId, required: true },

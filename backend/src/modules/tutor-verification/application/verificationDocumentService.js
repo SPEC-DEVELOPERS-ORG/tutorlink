@@ -823,6 +823,19 @@ export default function createVerificationDocumentService({
           if (jobResult.modifiedCount !== 1) {
             throw new Error('The cleanup job claim changed before completion.');
           }
+          if (document) {
+            if (!AuditLog) throw new Error('An audit log is required to finalize document cleanup.');
+            await AuditLog.create([{
+              actorType: 'System',
+              action: 'VerificationDocument.Deleted',
+              targetType: 'VerificationDocument',
+              targetId: document._id,
+              tutorId: document.tutorId,
+              reason: job.reason,
+              outcome: 'Success',
+              correlationId: randomUUID(),
+            }], { session });
+          }
         });
       } catch {
         const attemptCount = job.attemptCount + 1;

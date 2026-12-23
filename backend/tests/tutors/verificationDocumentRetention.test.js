@@ -24,8 +24,11 @@ function createService({
   workerMayDelete = true,
   deletionStarted = false,
   authorityHoldResponses = [],
+  failCleanupAudit = false,
 } = {}) {
   const audit = [];
+  const transactionSessions = [];
+  let auditSession;
   const cleanupJobs = [];
   const documentUpdates = [];
   let retentionFilter;
@@ -98,13 +101,28 @@ function createService({
       },
     },
     Report: { exists: async () => reportHold },
-    AuditLog: { create: async (entry) => { audit.push(entry); } },
+    AuditLog: { create: async (entries, options) => {
+      const records = Array.isArray(entries) ? entries : [entries];
+      const cleanupAudit = records.some((entry) => entry.action === 'VerificationDocument.Deleted');
+      if (cleanupAudit) {
+        auditSession = options?.session;
+        if (failCleanupAudit) {
+          failCleanupAudit = false;
+          throw new Error('cleanup audit unavailable');
+        }
+      }
+      audit.push(...records);
+    } },
     withDatabaseTransaction: async (callback) => {
       const previousUpdates = documentUpdates.length;
+      const previousCleanupJobs = cleanupJobs.length;
+      const session = { id: `session-${transactionSessions.length + 1}` };
+      transactionSessions.push(session);
       try {
-        return await callback({});
+        return await callback(session);
       } catch (error) {
         documentUpdates.length = previousUpdates;
+        cleanupJobs.length = previousCleanupJobs;
         throw error;
       }
     },
@@ -120,6 +138,8 @@ function createService({
   return {
     service,
     audit,
+    transactionSessions,
+    auditSession: () => auditSession,
     cleanupJobs,
     documentUpdates,
     createdHolds,
@@ -269,6 +289,42 @@ test('the worker defers a retention job with a future deadline and deletes when 
   assert.deepEqual(due.deletions, [job.objectKey]);
   assert.ok(due.documentUpdates.some((update) => update.$set.storageState === 'Deleted'));
   assert.equal(due.cleanupJobs[0].$set.status, 'Completed');
+});
+
+test('cleanup finalization writes a minimal system audit in the same transaction', async () => {
+  const job = { _id: 'job-id', reason: 'Retention', objectKey: 'private/key', attemptCount: 0 };
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageKey: job.objectKey,
+    storageState: 'CleanupPending', status: 'Verified', decidedAt: oldDate,
+  };
+  const context = createService({ document, claimedJob: job });
+
+  await context.service.runCleanupBatch();
+
+  assert.equal(context.audit.length, 1);
+  assert.equal(context.audit[0].actorType, 'System');
+  assert.equal(context.audit[0].targetId, document._id);
+  assert.equal(context.audit[0].tutorId, document.tutorId);
+  assert.equal(context.audit[0].reason, job.reason);
+  assert.equal('actorUserId' in context.audit[0], false);
+  assert.equal(context.auditSession(), context.transactionSessions.at(-1));
+  assert.equal(context.cleanupJobs.at(-1).$set.status, 'Completed');
+});
+
+test('cleanup audit failure rolls back document metadata and job completion', async () => {
+  const job = { _id: 'job-id', reason: 'Removal', objectKey: 'private/key', attemptCount: 0 };
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageKey: job.objectKey,
+    storageState: 'CleanupPending', status: 'Verified', decidedAt: oldDate,
+  };
+  const context = createService({ document, claimedJob: job, failCleanupAudit: true });
+
+  await context.service.runCleanupBatch();
+
+  assert.equal(context.audit.length, 0);
+  assert.equal(context.documentUpdates.some((update) => update.$set.storageState === 'Deleted'), false);
+  assert.equal(context.cleanupJobs.some((update) => update.$set.status === 'Completed'), false);
+  assert.equal(context.cleanupJobs.at(-1).$set.lastErrorCode, 'CLEANUP_FINALIZATION_FAILED');
 });
 
 test('the cleanup worker rechecks retention holds inside the deletion transaction', async () => {
