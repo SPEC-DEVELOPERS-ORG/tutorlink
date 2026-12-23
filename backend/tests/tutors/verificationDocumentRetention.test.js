@@ -34,6 +34,7 @@ function createService({
   let retentionFilter;
   let downloads = 0;
   const deletions = [];
+  const jobRecords = claimedJob ? [{ ...claimedJob }] : [];
   const createdHolds = [];
   let jobToClaim = claimedJob;
   const service = createVerificationDocumentService({
@@ -76,17 +77,21 @@ function createService({
           exec: async () => filter.storageState === 'Uploading' ? [] : retentionCandidates,
         };
       },
+      findOne: () => query(document),
     },
     StorageCleanupJob: {
       updateOne: async (filter, update) => {
         if (failCleanupEnqueue && update.$setOnInsert?.reason === 'Retention') throw new Error('queue unavailable');
         cleanupJobs.push(update);
+        const existing = jobRecords.find((job) => job.objectKey === filter.objectKey || job._id === filter._id);
+        if (existing) Object.assign(existing, update.$set);
         return { modifiedCount: 1 };
       },
+      find: (filter) => ({ limit() { return this; }, lean() { return this; }, exec: async () => jobRecords.filter((job) => job.status === filter.status && job.lastErrorCode === filter.lastErrorCode) }),
       findOneAndUpdate: () => ({ exec: async () => {
         const job = jobToClaim;
         jobToClaim = null;
-        return job;
+        return job?.status && job.status !== 'Pending' ? null : job;
       } }),
       exists: () => ({ session: async () => true }),
       countDocuments: async () => 0,
@@ -325,6 +330,29 @@ test('cleanup audit failure rolls back document metadata and job completion', as
   assert.equal(context.documentUpdates.some((update) => update.$set.storageState === 'Deleted'), false);
   assert.equal(context.cleanupJobs.some((update) => update.$set.status === 'Completed'), false);
   assert.equal(context.cleanupJobs.at(-1).$set.lastErrorCode, 'CLEANUP_FINALIZATION_FAILED');
+});
+
+test('the cleanup worker reconciles a failed finalization with an audit in the same transaction', async () => {
+  const job = {
+    _id: 'job-id', reason: 'Removal', objectKey: 'private/key',
+    status: 'NeedsReview', lastErrorCode: 'CLEANUP_FINALIZATION_FAILED',
+  };
+  const document = {
+    _id: 'doc-id', tutorId: tutor._id, storageKey: job.objectKey,
+    storageState: 'CleanupPending',
+  };
+  const context = createService({ document, claimedJob: job });
+
+  await context.service.runCleanupBatch();
+
+  assert.equal(context.deletions.length, 0);
+  assert.equal(context.documentUpdates.at(-1).$set.storageState, 'Deleted');
+  assert.equal(context.audit.length, 1);
+  assert.equal(context.audit[0].targetId, document._id);
+  assert.equal(context.audit[0].reason, job.reason);
+  assert.equal(context.auditSession(), context.transactionSessions.at(-1));
+  assert.equal(context.cleanupJobs.at(-1).$set.status, 'Completed');
+  assert.equal(context.cleanupJobs.at(-1).$set.lastErrorCode, undefined);
 });
 
 test('the cleanup worker rechecks retention holds inside the deletion transaction', async () => {
