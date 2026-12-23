@@ -15,6 +15,8 @@ function matches(request, filter) {
     : request.status !== filter.status)) return false;
   if (filter.parentId && String(request.parentId) !== String(filter.parentId)) return false;
   if (filter.tutorId && String(request.tutorId) !== String(filter.tutorId)) return false;
+  if (filter.completionPendingBy?.$ne && String(request.completionPendingBy) === String(filter.completionPendingBy.$ne)) return false;
+  if (filter.completionPendingBy && !filter.completionPendingBy.$ne && String(request.completionPendingBy) !== String(filter.completionPendingBy)) return false;
   if (filter.$or && !filter.$or.some((condition) =>
     Object.entries(condition).every(([key, value]) => String(request[key]) === String(value)))) return false;
   return true;
@@ -172,6 +174,47 @@ test('parent can withdraw Pending, parties can cancel Accepted, and terminal tra
   assert.equal(cancelled.status, 'Cancelled');
   assert.equal(cancelled.cancelledBy, 'tutor');
   assert.ok(cancelled.cancelledAt instanceof Date);
+});
+
+test('either party can request completion, but only the other party may confirm or reject it', async () => {
+  const { service, delivered } = setup();
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+
+  const requested = await service.requestCompletion(pending.id, parentId, 'parent');
+  assert.equal(requested.status, 'Completion Pending');
+  assert.equal(requested.completionPendingBy, undefined);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  assert.equal(String(record.completionPendingBy), parentId);
+  assert.ok(record.completionPendingAt instanceof Date);
+  assert.equal(delivered.some((event) => event.eventType === 'CompletionConfirmationRequested'), true);
+
+  await assert.rejects(service.confirmCompletion(pending.id, parentId, 'parent'), (error) =>
+    error.code === 'INVALID_STATE_TRANSITION' && error.statusCode === 409);
+  const rejected = await service.rejectCompletion(pending.id, tutorId, 'tutor');
+  assert.equal(rejected.status, 'Accepted');
+  assert.equal(record.completionPendingAt, undefined);
+  assert.equal(record.completionPendingBy, undefined);
+  assert.equal(delivered.some((event) => event.eventType === 'CompletionRejected'), true);
+
+  await service.requestCompletion(pending.id, tutorId, 'tutor');
+  const completed = await service.confirmCompletion(pending.id, parentId, 'parent');
+  assert.equal(completed.status, 'Completed');
+  assert.equal(delivered.some((event) => event.eventType === 'ReviewAvailable'), true);
+  await assert.rejects(service.confirmCompletion(pending.id, parentId, 'parent'), (error) => error.statusCode === 409);
+});
+
+test('either party may cancel during Completion Pending and the pending confirmation is cleared', async () => {
+  const { service } = setup();
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  await service.requestCompletion(pending.id, parentId, 'parent');
+
+  const cancelled = await service.cancelRequest(pending.id, tutorId, 'tutor');
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  assert.equal(cancelled.status, 'Cancelled');
+  assert.equal(record.completionPendingAt, undefined);
+  assert.equal(record.completionPendingBy, undefined);
 });
 
 test('a failed notification remains pending and is retried on a later request read', async () => {

@@ -37,5 +37,8 @@ export default function createTutoringRequestController({ service }) {
     decline: respond((request) => service.declineRequest(request.params.id, request.auth.userId)),
     withdraw: respond((request) => service.withdrawRequest(request.params.id, request.auth.userId)),
     cancel: respond((request) => service.cancelRequest(request.params.id, request.auth.userId, request.auth.role)),
+    complete: respond((request) => service.requestCompletion(request.params.id, request.auth.userId, request.auth.role)),
+    confirmCompletion: respond((request) => service.confirmCompletion(request.params.id, request.auth.userId, request.auth.role)),
+    rejectCompletion: respond((request) => service.rejectCompletion(request.params.id, request.auth.userId, request.auth.role)),
   };
 }

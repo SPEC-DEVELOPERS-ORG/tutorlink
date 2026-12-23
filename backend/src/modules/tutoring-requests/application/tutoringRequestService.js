@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import TutoringRequestError from '../domain/TutoringRequestError.js';
+import { canDecideCompletion, canStartCompletion } from '../domain/completionRules.js';
 
 const requestInputFields = [
   'learnerGradeLevel',
@@ -18,6 +19,10 @@ const notificationDetails = {
   RequestDeclined: 'Your tutoring request was declined.',
   RequestWithdrawn: 'A tutoring request was withdrawn.',
   ArrangementCancelled: 'A tutoring arrangement was cancelled.',
+  CompletionConfirmationRequested: 'The other party asked you to confirm completion.',
+  CompletionRejected: 'The other party rejected the completion confirmation.',
+  CompletionConfirmedAutomatically: 'The arrangement was completed after the response period ended.',
+  ReviewAvailable: 'You can now review this completed arrangement.',
 };
 
 function fail(code, message, statusCode = 400, errors) {
@@ -243,8 +248,125 @@ export default function createTutoringRequestService({
   }
 
   async function cancelRequest(requestId, userId, role) {
-    return transition({ requestId, userId, role, fromStatuses: ['Accepted'], toStatus: 'Cancelled', notificationEventType: 'ArrangementCancelled', cancellation: true });
+    return transition({
+      requestId,
+      userId,
+      role,
+      fromStatuses: ['Accepted', 'Completion Pending'],
+      toStatus: 'Cancelled',
+      notificationEventType: 'ArrangementCancelled',
+      cancellation: true,
+    });
   }
 
-  return { createRequest, listOwnRequests, getRequest, acceptRequest, declineRequest, withdrawRequest, cancelRequest };
+  async function requestCompletion(requestId, userId, role) {
+    const request = await getOwnedRequest(requestId, userId);
+    if (!canStartCompletion(request.status)) {
+      fail('INVALID_STATE_TRANSITION', 'Only an accepted arrangement can enter completion confirmation.', 409);
+    }
+    const changedAt = now();
+    const updated = await TutoringRequest.findOneAndUpdate(
+      {
+        _id: request._id,
+        status: 'Accepted',
+        ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+      },
+      {
+        $set: {
+          status: 'Completion Pending',
+          completionPendingAt: changedAt,
+          completionPendingBy: userId,
+        },
+        $push: {
+          statusHistory: {
+            fromStatus: 'Accepted',
+            toStatus: 'Completion Pending',
+            actorType: role,
+            actorUserId: userId,
+            changedAt,
+          },
+          notificationEvents: addNotificationEvent(
+            'CompletionConfirmationRequested',
+            role === 'parent' ? request.tutorId : request.parentId,
+            request._id,
+            `completion-requested-${changedAt.getTime()}`,
+          ),
+        },
+      },
+      { new: true, runValidators: true },
+    ).exec();
+    if (!updated) fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+    await dispatchPendingNotifications(updated);
+    return requestDto(updated);
+  }
+
+  async function decideCompletion(requestId, userId, role, decision) {
+    const request = await getOwnedRequest(requestId, userId);
+    if (!canDecideCompletion({
+      status: request.status,
+      completionPendingBy: request.completionPendingBy,
+      userId,
+    })) {
+      fail('INVALID_STATE_TRANSITION', 'Only the other party may decide a pending completion.', 409);
+    }
+    const confirmed = decision === 'confirm';
+    const toStatus = confirmed ? 'Completed' : 'Accepted';
+    const changedAt = now();
+    const update = {
+      $set: { status: toStatus },
+      $push: {
+        statusHistory: {
+          fromStatus: 'Completion Pending',
+          toStatus,
+          actorType: role,
+          actorUserId: userId,
+          changedAt,
+        },
+      },
+    };
+    if (!confirmed) update.$unset = { completionPendingAt: 1, completionPendingBy: 1 };
+    const recipientUserId = confirmed
+      ? request.parentId
+      : request.completionPendingBy;
+    update.$push.notificationEvents = addNotificationEvent(
+      confirmed ? 'ReviewAvailable' : 'CompletionRejected',
+      recipientUserId,
+      request._id,
+      `${confirmed ? 'completion-confirmed' : 'completion-rejected'}-${changedAt.getTime()}`,
+    );
+    const updated = await TutoringRequest.findOneAndUpdate(
+      {
+        _id: request._id,
+        status: 'Completion Pending',
+        completionPendingBy: { $ne: userId },
+        ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+      },
+      update,
+      { new: true, runValidators: true },
+    ).exec();
+    if (!updated) fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+    await dispatchPendingNotifications(updated);
+    return requestDto(updated);
+  }
+
+  async function confirmCompletion(requestId, userId, role) {
+    return decideCompletion(requestId, userId, role, 'confirm');
+  }
+
+  async function rejectCompletion(requestId, userId, role) {
+    return decideCompletion(requestId, userId, role, 'reject');
+  }
+
+  return {
+    createRequest,
+    listOwnRequests,
+    getRequest,
+    acceptRequest,
+    declineRequest,
+    withdrawRequest,
+    cancelRequest,
+    requestCompletion,
+    confirmCompletion,
+    rejectCompletion,
+  };
 }

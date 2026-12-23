@@ -18,6 +18,10 @@ const requestNotificationEventTypes = [
   'RequestDeclined',
   'RequestWithdrawn',
   'ArrangementCancelled',
+  'CompletionConfirmationRequested',
+  'CompletionRejected',
+  'CompletionConfirmedAutomatically',
+  'ReviewAvailable',
 ];
 
 const statusHistoryEntrySchema = new mongoose.Schema(
