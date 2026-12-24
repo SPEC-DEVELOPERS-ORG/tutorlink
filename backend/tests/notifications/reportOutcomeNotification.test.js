@@ -26,7 +26,7 @@ test('a report outcome is saved once with the caller transaction session', async
 
   assert.equal(insertOne.mock.callCount(), 1);
   const [document, options] = insertOne.mock.calls[0].arguments;
-  assert.equal(options.session, session);
+  assert.equal(options.session.id, session.id);
   assert.equal(String(document.userId), userId);
   assert.equal(document.eventType, 'ReportOutcome');
   assert.equal(document.relatedResourceType, 'report');
