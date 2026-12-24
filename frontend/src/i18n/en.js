@@ -183,4 +183,78 @@ export const en = {
       cancelMessage: 'This will cancel the accepted arrangement.',
     },
   },
+  help: {
+    title: 'Help & Information',
+    subtitle: 'Guides and answers about using TutorLink for in-home tutoring in Jimma city.',
+    guidesTitle: 'Guides',
+    faqTitle: 'Frequently Asked Questions',
+    topicNotFoundTitle: 'Topic not found',
+    topicNotFoundMessage: 'The requested help article could not be found.',
+    menuBtn: 'Help & Information',
+    topics: {
+      howItWorks: {
+        title: 'How TutorLink Works',
+        summary: 'From searching tutors to completing an arrangement.',
+        step1: '1. Sign in as a parent/guardian or tutor using your phone number and password. Students do not have independent accounts.',
+        step2: '2. Parents search approved tutors in Jimma city by subject, grade level, neighborhood, language, schedule, and rate, then submit a tutoring request.',
+        step3: '3. The tutor accepts or declines the pending request. If accepted, both parties can view contact details to coordinate sessions and fees directly.',
+        step4: '4. When tutoring ends, one party marks the arrangement complete and the other confirms or rejects it. After completion, the parent may submit one rating and optional written review.',
+      },
+      credentials: {
+        title: 'Profile Approval & Credentials',
+        summary: 'Understand the difference between profile approval and document review.',
+        badgesHeading: 'Credential indicator labels',
+        p1: 'TutorLink separates profile approval from credential verification. Only approved tutor profiles appear in tutor search.',
+        p2: '"Credentials reviewed" means TutorLink administrators reviewed submitted educational or identity documents. "Not yet verified" means credentials have not been verified yet.',
+        p3: 'Document review is not a criminal background check, police-clearance check, or guarantee of identity, conduct, or outcome. Parents remain responsible for confirming a tutor\'s identity at the first session.',
+      },
+      privacy: {
+        title: 'Privacy & Contact Details',
+        summary: 'When phone numbers and optional service addresses are shared.',
+        p1: 'Do not include your exact home address when submitting an initial tutoring request. Public tutor profiles show general Jimma neighborhoods only.',
+        p2: 'Phone numbers and the optional exact service address are visible only to the parent and tutor on the request while the arrangement status is Accepted or Completion Pending.',
+        p3: 'Once an arrangement is Declined, Withdrawn, Cancelled, or Completed, contact access is removed and stored service addresses are scheduled for clearing after the retention period.',
+      },
+      safeguarding: {
+        title: 'Parental Responsibilities & Reporting',
+        summary: 'Guidance for families and how concerns are handled.',
+        p1: 'Parents or guardians manage all tutoring requests, give consent, supervise in-home sessions, and confirm the tutor\'s identity before lessons begin.',
+        p2: 'Tutors must be 18 or older and follow TutorLink\'s code of conduct. TutorLink acts only as an intermediary and does not employ tutors or supervise sessions.',
+        p3: 'If you experience misconduct, misleading profile details, or any concern involving a child, submit a report through the platform so administrators can review and escalate priority cases.',
+      },
+      limitations: {
+        title: 'MVP Scope & Limitations',
+        summary: 'What is included and excluded in this version.',
+        p1: 'TutorLink currently serves neighborhoods in Jimma city in English, for in-person tutoring at the student\'s home.',
+        p2: 'Online payments, commissions, in-app chat, SMS/email/push notifications, and live calendar booking are not included in this MVP.',
+        p3: 'Automated SMS OTP verification and self-service password reset are not included. If you forget your password, contact a TutorLink administrator for assisted reset.',
+      },
+    },
+    faqs: {
+      address: {
+        q: 'Why can I not enter my exact home address in the request form?',
+        a: 'To protect family privacy, initial requests include only your general Jimma neighborhood. The optional exact service address is only shared after a tutor accepts your request.',
+      },
+      payments: {
+        q: 'Does TutorLink process tutoring payments?',
+        a: 'No. Parents and tutors agree on fees and handle payments directly outside the platform after a request is accepted.',
+      },
+      credentials: {
+        q: 'What does "Credentials reviewed" mean?',
+        a: 'It means TutorLink administrators reviewed supporting educational or identity documents submitted by the tutor. It is not a background check or guarantee.',
+      },
+      reviews: {
+        q: 'When can I submit a review for a tutor?',
+        a: 'Parents can submit one 1–5 star rating and optional written review after an arrangement reaches Completed status.',
+      },
+      completion: {
+        q: 'What happens if the other party does not confirm completion?',
+        a: 'When one party marks an arrangement complete, it enters Completion Pending. If the other party does not respond within seven full days, the arrangement is completed automatically.',
+      },
+      password: {
+        q: 'How do I reset a forgotten password?',
+        a: 'Self-service SMS or email password reset is not available in the MVP. Contact a TutorLink administrator for an assisted password reset; you will be required to change the temporary password at next sign-in.',
+      },
+    },
+  },
 };

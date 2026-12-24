@@ -6,6 +6,8 @@ import { AppButton } from '../components/AppButton';
 import { ChangePasswordScreen } from '../features/auth/screens/ChangePasswordScreen';
 import { RequestsListScreen } from '../features/requests/screens/RequestsListScreen';
 import { RequestDetailScreen } from '../features/requests/screens/RequestDetailScreen';
+import { HelpScreen } from '../features/help/screens/HelpScreen';
+import { HelpDetailScreen } from '../features/help/screens/HelpDetailScreen';
 import { tokens } from '../theme/tokens';
 
 const Stack = createNativeStackNavigator();
@@ -30,6 +32,11 @@ function TutorHome({ navigation }) {
       <AppButton
         title="Incoming Requests"
         onPress={() => navigation.navigate('RequestsList')}
+      />
+      <AppButton
+        title="Help & Information"
+        variant="ghost"
+        onPress={() => navigation.navigate('Help')}
       />
       <AppButton
         title="Change Password"
@@ -59,6 +66,16 @@ export function TutorNavigator() {
         name="RequestDetail"
         component={RequestDetailScreen}
         options={{ title: 'Request Details' }}
+      />
+      <Stack.Screen
+        name="Help"
+        component={HelpScreen}
+        options={{ title: 'Help & Information' }}
+      />
+      <Stack.Screen
+        name="HelpDetail"
+        component={HelpDetailScreen}
+        options={{ title: 'Help Article' }}
       />
       <Stack.Screen
         name="ChangePassword"

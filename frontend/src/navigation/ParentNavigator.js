@@ -10,6 +10,8 @@ import { ParentAccountScreen } from "../features/parent/screens/ParentAccountScr
 import { RequestSubmissionScreen } from "../features/request-form/screens/RequestSubmissionScreen";
 import { RequestsListScreen } from "../features/requests/screens/RequestsListScreen";
 import { RequestDetailScreen } from "../features/requests/screens/RequestDetailScreen";
+import { HelpScreen } from "../features/help/screens/HelpScreen";
+import { HelpDetailScreen } from "../features/help/screens/HelpDetailScreen";
 import { tokens } from "../theme/tokens";
 
 const Stack = createNativeStackNavigator();
@@ -48,6 +50,11 @@ function ParentHome({ navigation }) {
         title="Account Settings"
         variant="secondary"
         onPress={() => navigation.navigate("ParentAccount")}
+      />
+      <AppButton
+        title="Help & Information"
+        variant="ghost"
+        onPress={() => navigation.navigate("Help")}
       />
       <AppButton
         title="Change Password"
@@ -101,6 +108,16 @@ export function ParentNavigator() {
         name="RequestDetail"
         component={RequestDetailScreen}
         options={{ title: "Request Details" }}
+      />
+      <Stack.Screen
+        name="Help"
+        component={HelpScreen}
+        options={{ title: "Help & Information" }}
+      />
+      <Stack.Screen
+        name="HelpDetail"
+        component={HelpDetailScreen}
+        options={{ title: "Help Article" }}
       />
       <Stack.Screen
         name="ChangePassword"
