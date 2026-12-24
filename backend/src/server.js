@@ -56,6 +56,9 @@ const reviewModule = createReviewModule({
   transactionRunner: withDatabaseTransaction,
 });
 const notificationModule = createNotificationModule();
+const notificationRoutes = notificationModule.createRoutes({
+  authenticate: authModule.authenticate,
+});
 const tutoringRequestModule = createTutoringRequestModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
@@ -92,6 +95,7 @@ const app = createApp({
   tutoringRequestRoutes: tutoringRequestModule.routes,
   reviewRoutes: reviewModule.submit,
   tutorReviewRoutes: reviewModule.tutor,
+  notificationRoutes,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
