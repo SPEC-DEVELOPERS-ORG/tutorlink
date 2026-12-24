@@ -2,7 +2,6 @@ jest.mock('../src/services/apiClient', () => ({
   apiRequest: jest.fn(async () => ({ success: true })),
 }));
 
-import { apiRequest } from '../src/services/apiClient';
 import { toTutorProfileDto, tutorProfileApi } from '../src/features/tutor-profile/services/tutorProfileApi';
 
 describe('Tutor profile document API', () => {
