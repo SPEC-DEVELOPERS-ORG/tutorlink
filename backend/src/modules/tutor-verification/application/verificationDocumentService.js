@@ -75,6 +75,12 @@ function validateTutorId(tutorId) {
   }
 }
 
+function validateReportTarget(targetType, targetId) {
+  if (!['user', 'review'].includes(targetType) || !mongoose.isValidObjectId(targetId)) {
+    fail('VALIDATION_FAILED', 'A valid report target is required.');
+  }
+}
+
 function canonicalDocumentId(documentId, fieldPath) {
   if (!mongoose.isValidObjectId(documentId)) {
     fail('VALIDATION_FAILED', `${fieldPath} is invalid.`);
@@ -1168,6 +1174,8 @@ export default function createVerificationDocumentService({
     scheduleRetentionAfterReview,
     scheduleRetentionAfterReplacement,
     scheduleRetentionAfterTutorClosure,
+    placeReportRetentionHold,
+    recoverReportRetentionHold,
     runCleanupBatch,
   };
 }
