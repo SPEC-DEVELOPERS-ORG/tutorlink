@@ -204,7 +204,7 @@ Use the existing Mongoose optimistic concurrency/version mechanism to reject sta
 
 Supabase Storage operations are outside MongoDB transaction guarantees. A database rollback does not undo an external object upload or deletion.
 
-A3/A4 coordinates storage cleanup after metadata commits through a reliable retry or outbox mechanism. The exact durable mechanism remains an implementation decision, but retry/recovery is required.
+A3/A4 coordinates storage cleanup after metadata commits through the MongoDB `StorageCleanupJob` outbox defined in the Infrastructure and File Storage Contract. Retry and recovery are required.
 
 ## 9. Revision and Audit Integration
 

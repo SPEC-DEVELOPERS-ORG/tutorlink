@@ -1264,7 +1264,7 @@ Use isDeleted/deletedAt only for a defined soft-delete lifecycle, with documente
 
 Store a suspension reason and optional suspendedUntil; no end date means suspension remains until an administrator changes it.
 
-Delete supporting-document files after the approved retention period following the verification decision. The team must set that period and any legal/incident hold rules before production.
+For the initial implementation, supporting-document files are deleted 30 days after the applicable lifecycle event in Section 8.17; active report or lawful-authority holds postpone deletion as defined there. Review the policy before production.
 
 Clear serviceAddress 30 days after a request becomes Completed or Cancelled, unless an approved retention/incident hold requires otherwise. Enforce this through a scheduled cleanup job and test it.
 
@@ -2436,7 +2436,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | parentProfiles | Parent-specific information needed for tutoring requests; keyed by unique userId. |
 | tutorProfiles | Tutor profile data, subjects, grade levels, bounded weekly availability windows, positive ETB rates and pricing unit, service areas, approvalStatus, credentialStatus, publishedProfile snapshot, and optional currentRevisionId; keyed by unique userId. |
 | profileRevisions | Versioned initial submissions and material profile updates, their review lifecycle, document-change references, and append-only submitted snapshots. |
-| verificationDocuments | Private supporting-document metadata, owning tutorId, storage object key, document type, per-document status (Pending, Verified, Rejected, or ChangesRequested), and lifecycle timestamps. File bytes remain in private object storage. The accepted document types per tutor category remain a pre-launch decision. |
+| verificationDocuments | Private supporting-document metadata, owning tutorId, storage object key, document type, per-document status (Pending, Verified, Rejected, or ChangesRequested), and lifecycle timestamps. File bytes remain in private object storage. Accepted types are StudentEnrollmentProof or AcademicTranscript for CurrentUniversityStudent; DegreeCertificate or AcademicTranscript for UniversityGraduate; and TeachingQualificationCertificate or DegreeCertificate for QualifiedTeacher. National identity documents are not accepted for the initial release. |
 | tutoringRequests | One document per request and its subsequent arrangement lifecycle. Stores parentId, tutorId, status, cancellation details, completionPendingAt and completionPendingBy, optional serviceAddress, and up to 50 actor-aware statusHistory entries. |
 | reviews | Rating and written feedback, with requestId and tutorId; one review per request. Moderation uses Visible/Hidden status and decision metadata. |
 | notifications | In-app notifications addressed to one user, with eventType, message, optional related resource, read state, creation time, and a unique deduplication key for retry safety. |
@@ -2572,7 +2572,7 @@ Named implementation owners are listed in the table. Proposed reviewers must be 
 | Document reviewed (verified or rejected) | The file is deleted from storage 30 days after the decision. Only the document type, the outcome, the decision time, and the reviewing administrator are kept in the metadata and the audit log. |
 | Document replaced by the tutor | The replaced file is deleted 30 days after the replacement is decided. |
 | Account closed or deactivated, or deletion requested by the tutor | The files are deleted within 30 days, or earlier on request once any hold has ended. |
-| Open level 2 or level 3 report, or a lawful request from the authorities | Deletion is suspended for the files of the affected tutor until the matter is closed. The hold and its release are recorded in the audit log. |
+| Unresolved (Open or Under Review) level 2 or level 3 report, or a lawful request from the authorities | Deletion is suspended for the files of the affected tutor until the matter is closed. The hold and its release are recorded in the audit log. |
 
 ### Source table 19
 

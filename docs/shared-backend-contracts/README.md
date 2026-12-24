@@ -11,7 +11,7 @@ These documents provide a common reference for backend module developers and fro
 | 01 | [API Contract](./01-API-Contract.md) | API conventions, authentication expectations, endpoint responsibilities, request/response standards, and error handling |
 | 02 | [Data Model and State Lifecycle](./02-Data-Model-and-State-Lifecycle.md) | Data ownership, entity responsibilities, profile revisions, revision history, and state transitions |
 | 03 | [Module Integration Contract](./03-Module-Integration-Contract.md) | Module boundaries, ownership, cross-module communication, and shared service responsibilities |
-| 04 | [Infrastructure and File Storage Contract](./04-Infrastructure-and-File-Storage-Contract.md) | Supabase Storage proposal, file handling, security, and storage consistency |
+| 04 | [Infrastructure and File Storage Contract](./04-Infrastructure-and-File-Storage-Contract.md) | Supabase Storage selected for initial development; production approval remains open; file handling, security, and storage consistency |
 | 05 | [Profile Approval and Document Lifecycle](./05-Profile-Approval-and-Document-Lifecycle.md) | Tutor profile submission, administrative review, approval, rejection, corrections, and document-change workflows |
 | — | [B3/A3/A4 Profile Revision Integration Contract](./B3_A3_A4_Profile_Revision_Integration_Contract.md) | Agreed owner-level contract for profile revision and document integration |
 

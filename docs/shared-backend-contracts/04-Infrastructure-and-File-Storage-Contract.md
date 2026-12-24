@@ -222,7 +222,7 @@ A3/A4 owns the lifecycle of each uploaded document. B3 controls whether document
 - Unused uploaded objects are removed by the durable cleanup process described in Section 11.3.
 - Upload alone does not publish a document or set credential verification to `Verified`.
 - An unsubmitted upload is deleted 30 days after upload. A reviewed document is deleted 30 days after the decision. A replaced document is deleted 30 days after replacement is decided. Account closure, deactivation, or a tutor deletion request triggers deletion within 30 days, or earlier once any hold ends.
-- Deletion is held for affected documents while a level 2 or 3 report or lawful authority request remains open. Record hold placement and release in the audit log without document content.
+- Deletion is held for affected documents while a level 2 or 3 report remains unresolved (`Open` or `Under Review`), or while a lawful authority request remains open. Record hold placement and release in the audit log without document content.
 
 ## 10. Integration with Tutor Profile
 
