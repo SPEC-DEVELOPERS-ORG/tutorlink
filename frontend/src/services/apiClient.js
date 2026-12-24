@@ -21,6 +21,34 @@ export function setMobileUnauthorizedHandler(handler) {
   unauthorizedHandler = handler;
 }
 
+async function readPayload(response) {
+  const contentType = response.headers.get('content-type') || '';
+  const text = await response.text();
+  if (!text.trim()) return null;
+  if (!contentType.includes('application/json')) {
+    if (response.ok) {
+      throw new ApiError({
+        status: response.status,
+        code: 'INVALID_JSON_RESPONSE',
+        message: 'The server returned an unexpected response format.',
+      });
+    }
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (response.ok) {
+      throw new ApiError({
+        status: response.status,
+        code: 'INVALID_JSON_RESPONSE',
+        message: 'The server returned an invalid JSON response.',
+      });
+    }
+    return null;
+  }
+}
+
 async function renewMobileAccessToken(generation) {
   if (!refreshRequest || refreshRequestGeneration !== generation) {
     refreshRequestGeneration = generation;
@@ -38,7 +66,7 @@ async function renewMobileAccessToken(generation) {
           headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-client-type': 'mobile' },
           body: JSON.stringify({ refreshToken }),
         });
-        payload = await response.json().catch(() => null);
+        payload = await readPayload(response);
       } finally {
         clearTimeout(timeout);
       }
@@ -73,7 +101,7 @@ function buildUrl(path, query) {
 }
 
 export async function apiRequest(path, options = {}) {
-  const { query, body, headers, skipAuth, skipUnauthorizedRedirect, sessionAccessToken, sessionGeneration, ...rest } = options;
+  const { query, body, headers, skipAuth, skipUnauthorizedRedirect, preserveResponse, sessionAccessToken, sessionGeneration, ...rest } = options;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
 
@@ -97,10 +125,7 @@ export async function apiRequest(path, options = {}) {
       body: body !== undefined ? (multipart ? body : JSON.stringify(body)) : undefined,
     });
 
-    const contentType = response.headers.get('content-type') || '';
-    const payload = contentType.includes('application/json')
-      ? await response.json().catch(() => null)
-      : null;
+    const payload = await readPayload(response);
 
     if (!response.ok) {
       if (response.status === 403 && payload?.code === 'PASSWORD_CHANGE_REQUIRED' && token) {
@@ -154,6 +179,7 @@ export async function apiRequest(path, options = {}) {
       });
     }
 
+    if (preserveResponse) return payload;
     if (payload && typeof payload === 'object' && 'data' in payload) {
       return payload.data;
     }
