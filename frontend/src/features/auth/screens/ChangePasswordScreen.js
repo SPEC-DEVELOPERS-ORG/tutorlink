@@ -8,38 +8,14 @@ import { Card } from '../../../components/Card';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
 
-export function ChangePasswordScreen({ navigation }) {
-  const { changePassword, logout, mustChangePassword, user } = useAuth();
+export function ChangePasswordScreen({ navigation, mandatoryChange = false, onContinue }) {
+  const { changePassword, logout, passwordChangeComplete } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [feedback, setFeedback] = useState({ tone: '', text: '' });
   const [loading, setLoading] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const resetDate =
-    user?.passwordResetAt ||
-    user?.temporaryPasswordIssuedAt ||
-    user?.resetAt ||
-    null;
-
-  const handleSignOut = async () => {
-    setSigningOut(true);
-    setFeedback({ tone: '', text: '' });
-    try {
-      const result = await logout();
-      if (!result.localDeleted || !result.serverLogoutSucceeded) {
-        setFeedback({
-          tone: 'error',
-          text: !result.serverLogoutSucceeded
-            ? 'Signed out locally, but server session revocation failed. Check your connection and try again.'
-            : 'Server sign-out succeeded, but local credential cleanup failed.',
-        });
-      }
-    } finally {
-      setSigningOut(false);
-    }
-  };
 
   const handleSave = async () => {
     const validation = validateChangePassword({ currentPassword, newPassword, confirmPassword });
@@ -62,13 +38,8 @@ export function ChangePasswordScreen({ navigation }) {
   };
 
   return (
-    <ScreenContainer topSafeArea>
+    <ScreenContainer topSafeArea={mandatoryChange}>
       <Card>
-        {resetDate ? (
-          <Text style={styles.resetNotice}>
-            Administrator password reset date: {String(resetDate)}
-          </Text>
-        ) : null}
         {feedback.text ? (
           <View
             style={[
@@ -90,48 +61,34 @@ export function ChangePasswordScreen({ navigation }) {
           </View>
         ) : null}
 
-        <AppInput
+        {!passwordChangeComplete ? <AppInput
           label="Current Password"
           isPassword
           value={currentPassword}
           error={errors.currentPassword}
-          onChangeText={(value) => {
-            setCurrentPassword(value);
-            setErrors((prev) => ({ ...prev, currentPassword: undefined }));
-            setFeedback({ tone: '', text: '' });
-          }}
-        />
-        <AppInput
+          onChangeText={(value) => { setCurrentPassword(value); setErrors((current) => ({ ...current, currentPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+        /> : null}
+        {!passwordChangeComplete ? <AppInput
           label="New Password"
           isPassword
           value={newPassword}
           error={errors.newPassword}
-          onChangeText={(value) => {
-            setNewPassword(value);
-            setErrors((prev) => ({ ...prev, newPassword: undefined, confirmPassword: undefined }));
-            setFeedback({ tone: '', text: '' });
-          }}
-        />
-        <AppInput
+          onChangeText={(value) => { setNewPassword(value); setErrors((current) => ({ ...current, newPassword: undefined, confirmPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+        /> : null}
+        {!passwordChangeComplete ? <AppInput
           label="Confirm New Password"
           isPassword
           value={confirmPassword}
           error={errors.confirmPassword}
-          onChangeText={(value) => {
-            setConfirmPassword(value);
-            setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
-            setFeedback({ tone: '', text: '' });
-          }}
-        />
+          onChangeText={(value) => { setConfirmPassword(value); setErrors((current) => ({ ...current, confirmPassword: undefined })); setFeedback({ tone: '', text: '' }); }}
+        /> : null}
 
-        <AppButton title="Update Password" loading={loading} onPress={() => void handleSave()} />
-        {mustChangePassword ? (
-          <AppButton
-            title="Sign Out"
-            variant="danger"
-            loading={signingOut}
-            onPress={() => void handleSignOut()}
-          />
+        {!passwordChangeComplete ? <AppButton title="Update Password" loading={loading} onPress={() => void handleSave()} /> : null}
+        {mandatoryChange && passwordChangeComplete ? (
+          <AppButton title="Continue" onPress={onContinue} />
+        ) : null}
+        {mandatoryChange ? (
+          <AppButton title="Sign out" variant="secondary" loading={loading} onPress={() => void logout()} />
         ) : (
           <AppButton title="Back" variant="secondary" onPress={() => navigation.goBack()} />
         )}
@@ -142,8 +99,4 @@ export function ChangePasswordScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   banner: { padding: 12, borderRadius: 8 },
-  resetNotice: {
-    color: tokens.colors.textSecondary,
-    fontSize: 13,
-  },
 });

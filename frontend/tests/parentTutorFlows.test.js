@@ -2,6 +2,7 @@ import {
   validateLoginForm,
   validateRegisterForm,
   validateChangePassword,
+  validateTutorProfile,
 } from '../src/utils/validators';
 
 describe('H2 parent and tutor authentication flows', () => {
@@ -42,5 +43,25 @@ describe('H2 parent and tutor authentication flows', () => {
     })).toEqual({
       confirmPassword: 'Passwords do not match.',
     });
+  });
+
+  test('tutor profile requires category and core profile details', () => {
+    const errors = validateTutorProfile({
+      category: '',
+      neighborhood: '',
+      subjects: [],
+      gradeLevels: [],
+      languages: [],
+      availability: [],
+      hourlyRateEtb: '',
+      education: '',
+      institution: '',
+      experienceYears: '',
+      bio: '',
+    });
+
+    expect(errors.category).toBeTruthy();
+    expect(errors.neighborhood).toBeTruthy();
+    expect(errors.subjects).toBeTruthy();
   });
 });
