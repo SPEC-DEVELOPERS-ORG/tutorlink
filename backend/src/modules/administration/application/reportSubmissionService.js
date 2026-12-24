@@ -6,44 +6,156 @@ function invalid(message) {
   return new AdministrationError({ code: 'VALIDATION_FAILED', message, statusCode: 400 });
 }
 
+function cannotReportSelf() {
+  return new AdministrationError({
+    code: 'REPORT_TARGET_FORBIDDEN',
+    message: 'You cannot report your own account.',
+    statusCode: 403,
+  });
+}
+
 function requireTransactionRunner(withTransaction) {
   if (typeof withTransaction !== 'function') {
     throw new TypeError('A transaction runner is required for report submission.');
   }
 }
 
-export default function createReportSubmissionService({ Report, AuditLog, withTransaction }) {
+function submissionDto(report) {
+  return {
+    id: String(report._id ?? report.id),
+    targetType: report.targetType,
+    targetId: String(report.targetId),
+    reasonCategory: report.reasonCategory,
+    handlingLevel: report.handlingLevel,
+    immediateChildSafetyRisk: report.immediateChildSafetyRisk,
+    status: report.status,
+    documentPreservationStatus: report.documentPreservationStatus,
+    createdAt: report.createdAt,
+  };
+}
+
+export default function createReportSubmissionService({
+  Report,
+  AuditLog,
+  accounts,
+  reviewReportTargets,
+  documentService,
+  withTransaction,
+}) {
+  async function validateTarget({ submission, reporterUserId, session }) {
+    if (submission.targetType === 'user') {
+      if (submission.targetId === reporterUserId) throw cannotReportSelf();
+      await accounts.getAccount(submission.targetId);
+      return;
+    }
+
+    if (typeof reviewReportTargets?.validateReportTarget !== 'function') {
+      throw new TypeError('The Reviews report-target validation operation is required.');
+    }
+    await reviewReportTargets.validateReportTarget({
+      reviewId: submission.targetId,
+      reporterUserId,
+      session,
+    });
+  }
+
+  async function persistSubmission({ reporterUserId, submission, session, preservation }) {
+    const [report] = await Report.create([{
+      reporterUserId,
+      targetType: submission.targetType,
+      targetId: submission.targetId,
+      reasonCategory: submission.reasonCategory,
+      explanation: submission.explanation,
+      immediateChildSafetyRisk: submission.immediateChildSafetyRisk,
+      handlingLevel: submission.handlingLevel,
+      documentPreservationStatus: preservation.status,
+      ...(preservation.failure ? { documentPreservationFailure: preservation.failure } : {}),
+    }], { session });
+    const correlationId = randomUUID();
+    await AuditLog.create([{
+      actorUserId: reporterUserId,
+      action: 'REPORT_SUBMITTED',
+      targetType: 'Report',
+      targetId: report._id,
+      outcome: 'Allowed',
+      correlationId,
+    }], { session });
+    if (preservation.failure) {
+      await AuditLog.create([{
+        actorUserId: reporterUserId,
+        action: 'REPORT_PRESERVATION_FAILURE_FLAGGED',
+        targetType: 'Report',
+        targetId: report._id,
+        outcome: 'Partial',
+        correlationId,
+      }], { session });
+    }
+    return submissionDto(report);
+  }
+
   async function createReport({ reporterUserId, body, session }) {
     if (typeof reporterUserId !== 'string' || !/^[a-f\d]{24}$/i.test(reporterUserId)) {
       throw invalid('A valid authenticated reporter ID is required.');
     }
     const submission = reportSubmissionBody(body);
-    const correlationId = randomUUID();
-
     const persist = async (transactionSession) => {
-      const [report] = await Report.create([{
+      await validateTarget({ submission, reporterUserId, session: transactionSession });
+      let preservationStatus = 'NotRequired';
+      if (submission.handlingLevel >= 2) {
+        if (typeof documentService?.placeReportRetentionHold !== 'function') {
+          throw new TypeError('A4 report retention hold operation is required for safety reports.');
+        }
+        const hold = await documentService.placeReportRetentionHold({
+          targetType: submission.targetType,
+          targetId: submission.targetId,
+          session: transactionSession,
+        });
+        preservationStatus = hold.outcome === 'NoDocuments' ? 'NoDocuments' : 'Protected';
+      }
+      return persistSubmission({
         reporterUserId,
-        targetType: submission.targetType,
-        targetId: submission.targetId,
-        reasonCategory: submission.reasonCategory,
-        explanation: submission.explanation,
-        immediateChildSafetyRisk: submission.immediateChildSafetyRisk,
-        handlingLevel: submission.handlingLevel,
-      }], { session: transactionSession });
-      await AuditLog.create([{
-        actorUserId: reporterUserId,
-        action: 'REPORT_SUBMITTED',
-        targetType: 'Report',
-        targetId: report._id,
-        outcome: 'Allowed',
-        correlationId,
-      }], { session: transactionSession });
-      return report.toObject();
+        submission,
+        session: transactionSession,
+        preservation: { status: preservationStatus },
+      });
     };
 
     if (session) return persist(session);
     requireTransactionRunner(withTransaction);
-    return withTransaction(persist);
+    try {
+      return await withTransaction(persist);
+    } catch (error) {
+      if (error?.code !== 'RETENTION_DELETION_IN_PROGRESS') throw error;
+      if (typeof documentService?.recoverReportRetentionHold !== 'function') {
+        throw new TypeError('A4 report retention recovery operation is required after a deletion-boundary conflict.');
+      }
+      return withTransaction(async (recoverySession) => {
+        await validateTarget({ submission, reporterUserId, session: recoverySession });
+        const recovery = await documentService.recoverReportRetentionHold({
+          targetType: submission.targetType,
+          targetId: submission.targetId,
+          session: recoverySession,
+        });
+        const failure = recovery.outcome === 'Partial'
+          ? {
+            reason: 'RETENTION_DELETION_IN_PROGRESS',
+            occurredAt: new Date(),
+            followUpRequired: true,
+            fencedDocumentIds: recovery.fencedDocumentIds,
+            crossedDeletionBoundaryDocuments: recovery.crossedDeletionBoundaryDocuments,
+          }
+          : undefined;
+        const preservationStatus = failure
+          ? 'PartialFailure'
+          : (recovery.outcome === 'NoDocuments' ? 'NoDocuments' : 'Protected');
+        return persistSubmission({
+          reporterUserId,
+          submission,
+          session: recoverySession,
+          preservation: { status: preservationStatus, failure },
+        });
+      });
+    }
   }
 
   return { createReport };
