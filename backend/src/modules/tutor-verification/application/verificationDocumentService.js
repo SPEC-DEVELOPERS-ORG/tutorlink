@@ -2,6 +2,7 @@ import VerificationDocumentError from '../domain/VerificationDocumentError.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
+import { documentTypesByCategory } from '../domain/documentTypes.js';
 
 function notFound() {
   return new VerificationDocumentError({
@@ -168,6 +169,7 @@ export default function createVerificationDocumentService({
   storage,
   maxUploadBytes,
   withDatabaseTransaction,
+  notifications,
 }) {
   const isConfigured = () =>
     storage?.isConfigured === true && maxUploadBytes === DOCUMENT_MAX_UPLOAD_BYTES;
@@ -231,6 +233,120 @@ export default function createVerificationDocumentService({
         ...toDocumentDto(document),
         storageState: document.storageState,
       }));
+  }
+
+  async function decideDocumentVerification({ tutorId, documentId, actorUserId, status }) {
+    validateTutorId(tutorId);
+    const normalizedDocumentId = canonicalDocumentId(documentId, 'documentId');
+    if (!mongoose.isValidObjectId(actorUserId)) fail('VALIDATION_FAILED', 'A valid administrator ID is required.');
+    if (!['Verified', 'Rejected', 'ChangesRequested'].includes(status)) {
+      fail('VALIDATION_FAILED', 'status must be Verified, Rejected, or ChangesRequested.');
+    }
+    if (typeof withDatabaseTransaction !== 'function') {
+      throw new TypeError('Credential decisions require a database transaction runner.');
+    }
+
+    const correlationId = randomUUID();
+    const decision = await withDatabaseTransaction(async (session) => {
+      const tutor = await inSession(
+        TutorProfile.findById(tutorId).select('_id userId category credentialStatus __v'),
+        session,
+      ).lean().exec();
+      if (!tutor) fail('PROFILE_NOT_FOUND', 'Tutor profile not found.', 404);
+      const requiredTypes = documentTypesByCategory[tutor.category];
+      if (!requiredTypes) fail('DOCUMENT_NOT_ELIGIBLE', 'The tutor category has no credential review rules.', 409);
+
+      const document = await inSession(
+        VerificationDocument.findOne({ _id: normalizedDocumentId, tutorId: tutor._id, storageState: 'Available' })
+          .select('_id documentType status retentionSubmittedAt retentionDueAt uploadedAt decidedAt'),
+        session,
+      ).lean().exec();
+      if (!document || !document.retentionSubmittedAt) throw notFound();
+      if (!requiredTypes.includes(document.documentType)) {
+        fail('DOCUMENT_NOT_ELIGIBLE', 'This document does not match the tutor category.', 409);
+      }
+      const decidedAt = new Date();
+      const changed = document.status !== status;
+      const priorDeadline = documentRetentionDeadline(document);
+      const expired = Boolean(priorDeadline && priorDeadline <= decidedAt);
+      const held = expired && await hasActiveRetentionHold(tutor._id, { session });
+      if (expired && !held) {
+        fail('DOCUMENT_NOT_ELIGIBLE', 'An expired document cannot be reviewed without an active retention hold.', 409);
+      }
+      if (changed) {
+        const documentFields = { status, reviewedBy: actorUserId, decidedAt };
+        documentFields.retentionDueAt = expired ? priorDeadline : retentionDeadline(decidedAt);
+        const update = await VerificationDocument.updateOne(
+          { _id: document._id, tutorId: tutor._id, storageState: 'Available', status: document.status },
+          { $set: documentFields },
+          { session },
+        );
+        if ((update.matchedCount ?? update.modifiedCount ?? 0) !== 1) {
+          fail('DOCUMENT_REVIEW_CONFLICT', 'The document changed while it was being reviewed.', 409);
+        }
+      }
+
+      const reviewedDocuments = await inSession(
+        VerificationDocument.find({
+          tutorId: tutor._id,
+          storageState: 'Available',
+          retentionSubmittedAt: { $exists: true },
+          documentType: { $in: requiredTypes },
+        }).select('_id documentType status'),
+        session,
+      ).lean().exec();
+      const statuses = reviewedDocuments.map((item) => (
+        String(item._id) === String(document._id) ? status : item.status
+      ));
+      const credentialStatus = statuses.some((value) => value === 'Rejected')
+        ? 'Rejected'
+        : statuses.some((value) => value === 'ChangesRequested')
+          ? 'ChangesRequested'
+          : statuses.length > 0 && statuses.every((value) => value === 'Verified')
+            ? 'Verified'
+            : 'Pending';
+
+      const profileUpdate = await TutorProfile.updateOne(
+        { _id: tutor._id, credentialStatus: tutor.credentialStatus, __v: tutor.__v ?? null },
+        { $set: { credentialStatus }, $inc: { __v: 1 } },
+        { session },
+      );
+      if ((profileUpdate.matchedCount ?? profileUpdate.modifiedCount ?? 0) !== 1) {
+        fail('CREDENTIAL_STATUS_CONFLICT', 'The tutor credential status changed during review.', 409);
+      }
+      if (changed) {
+        if (!AuditLog) throw new TypeError('An audit log is required for credential decisions.');
+        await AuditLog.create([{
+          actorUserId,
+          tutorId: tutor._id,
+          action: `CREDENTIAL_DOCUMENT_REVIEW:${status.toUpperCase()}`,
+          targetType: 'VerificationDocument',
+          targetId: document._id,
+          outcome: 'Allowed',
+          correlationId,
+        }], { session });
+      }
+      return {
+        changed,
+        documentId: String(document._id),
+        documentStatus: status,
+        credentialStatus,
+        userId: tutor.userId,
+      };
+    });
+
+    if (decision.changed) {
+      await notifications?.createBestEffort?.({
+        userId: decision.userId,
+        eventType: 'CredentialVerificationResult',
+        message: 'Your credential verification has been updated.',
+        relatedResourceType: 'tutorProfile',
+        relatedResourceId: tutorId,
+        deduplicationKey: `credential-review:${normalizedDocumentId}:${correlationId}`,
+      });
+    }
+    const { userId, changed, ...result } = decision;
+    return result;
   }
 
   async function validatePendingDocumentChanges(tutorId, changes, { session } = {}) {
@@ -1158,6 +1274,7 @@ export default function createVerificationDocumentService({
     isConfigured,
     listOwnDocuments,
     uploadOwnDocument,
+    decideDocumentVerification,
     getTutorDocuments,
     validatePendingDocumentChanges,
     markDocumentsSubmitted,

@@ -37,6 +37,21 @@ export default function createVerificationDocumentController({ service }) {
       }
     },
 
+    async decideTutorDocument(request, response, next) {
+      try {
+        const result = await service.decideDocumentVerification({
+          tutorId: request.params.id,
+          documentId: request.params.docId,
+          actorUserId: request.auth?.userId,
+          status: request.body?.status,
+        });
+        response.set('Cache-Control', 'no-store');
+        return response.status(200).json({ success: true, data: result });
+      } catch (error) {
+        return next(error);
+      }
+    },
+
     async listOwnDocuments(request, response, next) {
       try {
         const documents = await service.listOwnDocuments(request.auth?.userId);

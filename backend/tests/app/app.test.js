@@ -179,7 +179,10 @@ test("document router audits a non-administrator denial before the broad tutor a
   });
   const AuditLog = { create: async (entry) => { auditEntries.push(entry); } };
   const tutorVerificationAdminRoutes = createAdminVerificationDocumentRoutes({
-    controller: { streamTutorDocument: (_request, response) => response.sendStatus(200) },
+    controller: {
+      streamTutorDocument: (_request, response) => response.sendStatus(200),
+      decideTutorDocument: (_request, response) => response.sendStatus(200),
+    },
     authenticate,
     authorizeRoles: (role) => (request, response, next) => {
       if (request.auth?.role !== role) return response.sendStatus(403);

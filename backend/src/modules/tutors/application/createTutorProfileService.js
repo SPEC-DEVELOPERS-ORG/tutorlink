@@ -134,6 +134,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
       }
       const user = await users.findById(profile.userId, { session });
       if (!user) fail('RESOURCE_NOT_FOUND', 'Tutor account was not found.', 404);
+      const decidedAt = clock();
       if (decision === 'approve') {
         const documentState = await validateDocuments(profile, revision.documentChanges, session);
         validateForSubmission(revision.proposedProfile, hasDocumentsAfterChanges(documentState));
@@ -158,7 +159,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         await documents.scheduleRetentionAfterRevisionRejection(
           profile._id,
           rejectedUploadIds,
-          { decidedAt: clock(), session },
+          { decidedAt, session },
         );
         revision.status = 'Rejected';
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Rejected';
@@ -167,7 +168,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'ChangesRequested';
       }
       revision.reviewerUserId = actorUserId;
-      revision.reviewedAt = clock();
+      revision.reviewedAt = decidedAt;
       revision.decisionReason = reason;
       const eventType = decision === 'approve' ? 'APPROVED' : decision === 'reject' ? 'REJECTED' : 'CORRECTION_REQUESTED';
       const event = await addEvent(revision, eventType, actorUserId, { reason });

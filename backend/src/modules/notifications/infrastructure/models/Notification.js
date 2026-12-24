@@ -11,6 +11,7 @@ const notificationEventTypes = [
   'SuspensionReviewOutcome',
   'CompletionConfirmationRequested',
   'CompletionRejected',
+  'CompletionConfirmed',
   'CompletionConfirmedAutomatically',
   'ReviewAvailable',
   'TutorProfileApproved',

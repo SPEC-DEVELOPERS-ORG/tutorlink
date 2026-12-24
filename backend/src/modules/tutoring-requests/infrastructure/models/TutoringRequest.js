@@ -18,6 +18,11 @@ const requestNotificationEventTypes = [
   'RequestDeclined',
   'RequestWithdrawn',
   'ArrangementCancelled',
+  'CompletionConfirmationRequested',
+  'CompletionRejected',
+  'CompletionConfirmed',
+  'CompletionConfirmedAutomatically',
+  'ReviewAvailable',
 ];
 
 const statusHistoryEntrySchema = new mongoose.Schema(
@@ -101,6 +106,7 @@ const tutoringRequestSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
+    completionAttemptId: String,
     statusHistory: {
       type: [statusHistoryEntrySchema],
       default: [],

@@ -14,6 +14,7 @@ const identities = new Map([
   ['admin-token', { userId: 'admin-user', role: 'administrator' }],
 ]);
 const adminAudit = [];
+const credentialDecisions = [];
 let server;
 let baseUrl;
 
@@ -41,10 +42,15 @@ const service = {
   getTutorDocumentContent: async (tutorId, documentId, actorUserId) => ({
     stream: Readable.from('review-file'), contentType: 'application/pdf', sizeBytes: 11,
   }),
+  decideDocumentVerification: async (decision) => {
+    credentialDecisions.push(decision);
+    return { documentId: decision.documentId, documentStatus: decision.status, credentialStatus: 'Verified' };
+  },
 };
 
 before(async () => {
   const app = express();
+  app.use(express.json());
   const controller = createVerificationDocumentController({ service });
   app.use('/api/v1/tutors', createVerificationDocumentRoutes({
     controller, service, authenticate, authorizeRoles, maxUploadBytes: 10_485_760,
@@ -98,4 +104,26 @@ test('admin content route is administrator-only and audits role denial', async (
   assert.equal(allowed.status, 200);
   assert.equal(allowed.headers.get('cache-control'), 'no-store');
   assert.equal(await allowed.text(), 'review-file');
+});
+
+test('credential document decisions are administrator-only and pass the tutor, document, actor, and outcome', async () => {
+  const denied = await fetch(`${baseUrl}/api/v1/admin/tutors/0123456789abcdef01234567/documents/abcdefabcdefabcdefabcdef/verification`, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer tutor-token', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'Verified' }),
+  });
+  assert.equal(denied.status, 403);
+
+  const allowed = await fetch(`${baseUrl}/api/v1/admin/tutors/0123456789abcdef01234567/documents/abcdefabcdefabcdefabcdef/verification`, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'Verified' }),
+  });
+  assert.equal(allowed.status, 200);
+  assert.deepEqual(credentialDecisions.at(-1), {
+    tutorId: '0123456789abcdef01234567',
+    documentId: 'abcdefabcdefabcdefabcdef',
+    actorUserId: 'admin-user',
+    status: 'Verified',
+  });
 });

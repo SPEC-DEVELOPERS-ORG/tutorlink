@@ -15,6 +15,12 @@ function matches(request, filter) {
     : request.status !== filter.status)) return false;
   if (filter.parentId && String(request.parentId) !== String(filter.parentId)) return false;
   if (filter.tutorId && String(request.tutorId) !== String(filter.tutorId)) return false;
+  if (filter.completionPendingBy?.$eq && String(request.completionPendingBy) !== String(filter.completionPendingBy.$eq)) return false;
+  if (filter.completionPendingBy?.$ne && String(request.completionPendingBy) === String(filter.completionPendingBy.$ne)) return false;
+  if (filter.completionAttemptId?.$exists === false && request.completionAttemptId !== undefined) return false;
+  if (filter.completionAttemptId !== undefined && typeof filter.completionAttemptId !== 'object' && request.completionAttemptId !== filter.completionAttemptId) return false;
+  if (filter.completionPendingAt?.$lte && new Date(request.completionPendingAt ?? 0) > filter.completionPendingAt.$lte) return false;
+  if (filter.completionPendingAt instanceof Date && new Date(request.completionPendingAt).getTime() !== filter.completionPendingAt.getTime()) return false;
   if (filter.$or && !filter.$or.some((condition) =>
     Object.entries(condition).every(([key, value]) => String(request[key]) === String(value)))) return false;
   return true;
@@ -22,6 +28,7 @@ function matches(request, filter) {
 
 class MemoryRequest {
   static documents = [];
+  static beforeUpdate = null;
 
   constructor(fields) {
     Object.assign(this, fields);
@@ -62,11 +69,19 @@ class MemoryRequest {
   static findOneAndUpdate(filter, update) {
     return {
       exec: async () => {
+        if (MemoryRequest.beforeUpdate) {
+          const beforeUpdate = MemoryRequest.beforeUpdate;
+          MemoryRequest.beforeUpdate = null;
+          beforeUpdate(filter, update);
+        }
         const request = MemoryRequest.documents.find((entry) => matches(entry, filter));
         if (!request) return null;
         Object.assign(request, update.$set ?? {});
         for (const [field, value] of Object.entries(update.$push ?? {})) {
-          if (field === 'statusHistory' || field === 'notificationEvents') request[field].push(value);
+          if (field === 'statusHistory' || field === 'notificationEvents') {
+            if (value?.$each) request[field].push(...value.$each);
+            else request[field].push(value);
+          }
         }
         for (const field of Object.keys(update.$unset ?? {})) delete request[field];
         return request;
@@ -89,7 +104,7 @@ class MemoryRequest {
   }
 }
 
-function setup({ eligible = true, failNotifications = false } = {}) {
+function setup({ eligible = true, failNotifications = false, now = () => new Date('2026-12-23T10:00:00.000Z') } = {}) {
   MemoryRequest.documents = [];
   const delivered = [];
   let shouldFailNotifications = failNotifications;
@@ -102,7 +117,7 @@ function setup({ eligible = true, failNotifications = false } = {}) {
         delivered.push(event);
       },
     },
-    now: () => new Date('2026-12-23T10:00:00.000Z'),
+    now,
   });
   return { service, delivered, setNotificationFailure: (value) => { shouldFailNotifications = value; } };
 }
@@ -185,6 +200,110 @@ test('a failed notification remains pending and is retried on a later request re
   assert.ok(request);
   assert.ok(request.notificationEvents[0].deliveredAt instanceof Date);
   assert.equal(state.delivered.length, 1);
+});
+
+test('completion confirmation is requested by either party and only the other party can confirm or reject', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
+  assert.equal(completionPending.status, 'Completion Pending');
+  assert.ok(completionPending.completionPendingAt instanceof Date);
+  assert.equal(state.delivered.at(-1).eventType, 'CompletionConfirmationRequested');
+  assert.equal(String(state.delivered.at(-1).userId), tutorId);
+  await assert.rejects(state.service.confirmCompletion(pending.id, parentId, 'parent'), (error) => error.statusCode === 409);
+
+  const completed = await state.service.confirmCompletion(pending.id, tutorId, 'tutor');
+  assert.equal(completed.status, 'Completed');
+  assert.equal(Object.hasOwn(completed, 'completionPendingAt'), false);
+  assert.deepEqual(state.delivered.slice(-2).map((event) => event.eventType), ['CompletionConfirmed', 'ReviewAvailable']);
+  assert.equal(String(state.delivered.at(-1).userId), parentId);
+});
+
+test('completion rejection returns the arrangement to Accepted and notifies the requester', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  await state.service.requestCompletion(pending.id, tutorId, 'tutor');
+  const rejected = await state.service.rejectCompletion(pending.id, parentId, 'parent');
+  assert.equal(rejected.status, 'Accepted');
+  assert.equal(Object.hasOwn(rejected, 'completionPendingAt'), false);
+  assert.equal(state.delivered.at(-1).eventType, 'CompletionRejected');
+  assert.equal(String(state.delivered.at(-1).userId), tutorId);
+});
+
+test('a delayed response cannot decide a newer completion attempt', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const request = MemoryRequest.documents[0];
+  const staleAttempt = request.completionAttemptId;
+  MemoryRequest.beforeUpdate = () => {
+    request.completionAttemptId = 'newer-completion-attempt';
+    request.completionPendingBy = parentId;
+  };
+
+  await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor'), (error) => error.statusCode === 409);
+  assert.notEqual(request.completionAttemptId, staleAttempt);
+  assert.equal(request.status, 'Completion Pending');
+});
+
+test('completion responses continue to work for a pending attempt without an attempt ID', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  delete MemoryRequest.documents[0].completionAttemptId;
+
+  const completed = await state.service.confirmCompletion(pending.id, tutorId, 'tutor');
+  assert.equal(completed.status, 'Completed');
+  assert.equal(state.delivered.at(-1).eventType, 'ReviewAvailable');
+});
+
+test('a party may cancel while completion is pending and the pending completion fields are cleared', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const cancelled = await state.service.cancelRequest(pending.id, tutorId, 'tutor');
+  assert.equal(cancelled.status, 'Cancelled');
+  assert.equal(Object.hasOwn(cancelled, 'completionPendingAt'), false);
+  assert.equal(state.delivered.at(-1).eventType, 'ArrangementCancelled');
+  await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor'), (error) => error.statusCode === 409);
+});
+
+test('automatic completion is seven-day bounded, sends deduplicated outcomes, and is repeat safe', async () => {
+  const current = new Date('2026-12-23T10:00:00.000Z');
+  const state = setup({ now: () => current });
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const due = MemoryRequest.documents[0];
+  due.completionPendingAt = new Date(current.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+  const result = await state.service.runAutomaticCompletionBatch();
+  assert.deepEqual(result, { examined: 1, completed: 1 });
+  assert.equal(due.status, 'Completed');
+  assert.deepEqual(state.delivered.slice(-3).map((event) => event.eventType), [
+    'CompletionConfirmedAutomatically', 'CompletionConfirmedAutomatically', 'ReviewAvailable',
+  ]);
+  assert.equal(new Set(state.delivered.slice(-3).map((event) => event.deduplicationKey)).size, 3);
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 0, completed: 0 });
+});
+
+test('automatic completion processes an older pending attempt without an attempt ID', async () => {
+  const current = new Date('2026-12-23T10:00:00.000Z');
+  const state = setup({ now: () => current });
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const due = MemoryRequest.documents[0];
+  delete due.completionAttemptId;
+  due.completionPendingAt = new Date(current.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 1, completed: 1 });
+  assert.equal(due.status, 'Completed');
 });
 
 test('request lists are owner-scoped and return effective pagination metadata', async () => {

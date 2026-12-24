@@ -38,13 +38,14 @@ const parentProfileModule = createParentProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
 });
+const notificationModule = createNotificationModule();
 const tutorVerificationModule = createTutorVerificationModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
   config,
   withDatabaseTransaction,
+  notifications: notificationModule.requestNotifications,
 });
-const notificationModule = createNotificationModule();
 const tutorProfileModule = createTutorProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
@@ -65,6 +66,7 @@ const tutoringRequestModule = createTutoringRequestModule({
   authorizeRoles: authModule.authorizeRoles,
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   requestNotifications: notificationModule.requestNotifications,
+  schedulerSecret: config.scheduler.secret,
 });
 const administrationModule = createAdministrationModule({
   authenticate: authModule.authenticate,
@@ -99,6 +101,7 @@ const app = createApp({
   tutorReviewRoutes: reviewModule.tutor,
   notificationRoutes,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
+  scheduledCompletionRoutes: tutoringRequestModule.scheduledCompletionRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });
