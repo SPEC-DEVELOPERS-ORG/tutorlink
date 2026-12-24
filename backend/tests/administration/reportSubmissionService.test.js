@@ -226,3 +226,34 @@ test('report persistence failure prevents the audit write and propagates for rol
   assert.equal(calls.committed, 0);
   assert.equal(calls.rolledBack, 1);
 });
+
+test('standard reports are recorded without requesting a document hold', async () => {
+  const { service, calls } = setup();
+
+  const result = await service.createReport(request({
+    targetType: 'review',
+    reasonCategory: 'inappropriate_review',
+  }));
+
+  assert.equal(result.handlingLevel, 1);
+  assert.equal(calls.holdCalls.length, 0);
+  assert.equal(calls.recoveryCalls.length, 0);
+  const [{ documents: [report], options }] = calls.reportWrites;
+  assert.equal(report.documentPreservationStatus, 'NotRequired');
+  assert.deepEqual(calls.targetCalls, [{ reviewId: targetId, reporterUserId, session: options.session }]);
+  assert.equal(calls.auditWrites.length, 1);
+});
+
+test('a deletion conflict in a caller-owned transaction is left for the caller to handle', async () => {
+  const conflict = Object.assign(new Error('deletion started'), { code: 'RETENTION_DELETION_IN_PROGRESS' });
+  const { service, calls } = setup({ holdError: conflict });
+  const session = { id: 'caller-session' };
+
+  await assert.rejects(service.createReport({ ...request(), session }), (error) => error === conflict);
+
+  assert.equal(calls.holdCalls[0].session, session);
+  assert.equal(calls.transactionCalls, 0);
+  assert.equal(calls.recoveryCalls.length, 0);
+  assert.equal(calls.reportWrites.length, 0);
+  assert.equal(calls.auditWrites.length, 0);
+});

@@ -199,6 +199,55 @@ test('report handling saves the decision and audit record in one transaction', a
   assert.equal(Object.hasOwn(result, 'reporterUserId'), false);
 });
 
+test('report decisions only notify the reporter when a level 2 report closes', async (t) => {
+  for (const { handlingLevel, status, notifies } of [
+    { handlingLevel: 2, status: 'Under Review', notifies: false },
+    { handlingLevel: 2, status: 'Dismissed', notifies: true },
+    { handlingLevel: 1, status: 'Resolved', notifies: false },
+    { handlingLevel: 3, status: 'Resolved', notifies: false },
+  ]) {
+    await t.test(`level ${handlingLevel}: ${status}`, async (context) => {
+      const report = {
+        _id: reportId,
+        handlingLevel,
+        status: 'Open',
+        reporterUserId: '507f1f77bcf86cd799439077',
+        async save() {},
+        toObject() { return this; },
+      };
+      const notifications = { create: context.mock.fn(async () => {}) };
+      const service = createAdminReportQueryService({
+        Report: {
+          findById() {
+            return {
+              select() { return this; },
+              session() { return this; },
+              async exec() { return report; },
+            };
+          },
+        },
+        AuditLog: { async create() {} },
+        reportOutcomeNotifications: notifications,
+        withTransaction: async (work) => work({ id: 'decision-session' }),
+      });
+
+      const result = await service.handleReport({
+        actorUserId: targetId, reportId, status, reason: '  Reviewed the report.  ',
+      });
+
+      assert.equal(result.status, status);
+      assert.equal(result.resolvedBy, status === 'Under Review' ? undefined : targetId);
+      assert.equal(result.resolutionNote, 'Reviewed the report.');
+      assert.equal(notifications.create.mock.callCount(), notifies ? 1 : 0);
+      if (notifies) {
+        const [notification] = notifications.create.mock.calls[0].arguments;
+        assert.equal(notification.userId, report.reporterUserId);
+        assert.equal(notification.deduplicationKey, `report:${reportId}:outcome:Dismissed`);
+      }
+    });
+  }
+});
+
 test('report handling rejects invalid IDs and closed reports', async () => {
   const closedReport = {
     _id: reportId,

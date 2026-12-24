@@ -64,6 +64,24 @@ test('review moderation delegates in the transaction and audits the decision', a
   assert.equal(result.moderationStatus, 'Hidden');
 });
 
+test('failed review moderation never writes a success audit', async (t) => {
+  const failure = new Error('Tutor rating refresh failed.');
+  const createAudit = t.mock.fn(async () => {});
+  const service = createAdminReviewModerationService({
+    moderateReview: async () => { throw failure; },
+    AuditLog: { create: createAudit },
+    withTransaction: async (work) => work({ id: 'review-moderation-session' }),
+  });
+
+  await assert.rejects(service.moderate({
+    actorUserId,
+    reviewId,
+    status: 'Visible',
+    reason: 'Restore the review after investigation.',
+  }), (error) => error === failure);
+  assert.equal(createAudit.mock.callCount(), 0);
+});
+
 test('only administrators can moderate a review over HTTP', async (context) => {
   const controller = createAdminReviewController({
     service: { async moderate(input) { return { id: input.reviewId, moderationStatus: input.status }; } },

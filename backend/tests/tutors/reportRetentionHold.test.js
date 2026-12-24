@@ -17,7 +17,9 @@ function query(value, calls, label) {
   };
 }
 
-function setup({ documents = [], activeHold = false, review = { tutorId: targetUserId }, jobs = [] } = {}) {
+function setup({
+  documents = [], activeHold = false, review = { tutorId: targetUserId }, jobs = [], matchedCount,
+} = {}) {
   const calls = { audits: [], updates: [], transactionCalls: 0, documentFilters: [] };
   let currentActiveHold = activeHold;
   const service = createVerificationDocumentService({
@@ -43,7 +45,7 @@ function setup({ documents = [], activeHold = false, review = { tutorId: targetU
       },
       async updateMany(filter, update, options) {
         calls.updates.push({ filter, update, options });
-        return { matchedCount: documents.filter((doc) => doc.storageState !== 'Deleted'
+        return { matchedCount: matchedCount ?? documents.filter((doc) => doc.storageState !== 'Deleted'
           && !doc.retentionDeletionStartedAt).length };
       },
     },
@@ -125,7 +127,7 @@ test('maps review targets to the tutor without writing Report records', async ()
   assert.equal(result.tutorId, tutor._id);
 });
 
-test('an existing hold makes duplicate placement a no-op', async () => {
+test('placing an existing hold fences documents again without a duplicate audit', async () => {
   const { calls, service } = setup({
     documents: [{ _id: 'doc-1', storageState: 'Available' }],
     activeHold: true,
@@ -272,5 +274,28 @@ test('both operations require the caller session', async () => {
     service.recoverReportRetentionHold,
   ]) {
     await assert.rejects(operation({ targetType: 'user', targetId: targetUserId }), TypeError);
+  }
+});
+
+test('a document missed by the hold update prevents a successful placement or recovery', async (t) => {
+  for (const [operation, code] of [
+    ['placeReportRetentionHold', 'REPORT_RETENTION_HOLD_CONFLICT'],
+    ['recoverReportRetentionHold', 'REPORT_RETENTION_RECOVERY_CONFLICT'],
+  ]) {
+    await t.test(operation, async () => {
+      const { calls, service } = setup({
+        documents: [
+          { _id: 'doc-1', storageState: 'Available' },
+          { _id: 'doc-2', storageState: 'Available' },
+        ],
+        matchedCount: 1,
+      });
+
+      await assert.rejects(service[operation]({
+        targetType: 'user', targetId: targetUserId, session,
+      }), { code, statusCode: 409 });
+      assert.equal(calls.updates.length, 1);
+      assert.equal(calls.audits.length, 0);
+    });
   }
 });

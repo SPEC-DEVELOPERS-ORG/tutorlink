@@ -19,6 +19,8 @@ const configEnvironment = {
   AUTH_REGISTRATION_RATE_LIMIT: "",
   AUTH_PASSWORD_RATE_WINDOW_MS: "",
   AUTH_PASSWORD_RATE_LIMIT: "",
+  REPORT_SUBMISSION_RATE_WINDOW_MS: "",
+  REPORT_SUBMISSION_RATE_LIMIT: "",
 };
 
 const maxTimerDelayMs = 2_147_483_647;
@@ -208,4 +210,24 @@ test("HTTP drain and server selection timeouts cannot equal the overall timeout"
       /SHUTDOWN_TIMEOUT_MS must exceed/,
     );
   }
+});
+
+test("report submission has its own rate-limit defaults and accepts overrides", async () => {
+  const { default: defaults } = await loadConfig();
+  assert.deepEqual(defaults.auth.rateLimits.reportSubmission, { windowMs: 3_600_000, limit: 5 });
+
+  const { default: configured } = await loadConfig({
+    REPORT_SUBMISSION_RATE_WINDOW_MS: String(maxTimerDelayMs),
+    REPORT_SUBMISSION_RATE_LIMIT: "1",
+  });
+  assert.deepEqual(configured.auth.rateLimits.reportSubmission, { windowMs: maxTimerDelayMs, limit: 1 });
+  assert.deepEqual(configured.auth.rateLimits.login, defaults.auth.rateLimits.login);
+});
+
+test("report submission rejects an oversized window and a zero request limit", async () => {
+  await assert.rejects(
+    loadConfig({ REPORT_SUBMISSION_RATE_WINDOW_MS: String(maxTimerDelayMs + 1) }),
+    /REPORT_SUBMISSION_RATE_WINDOW_MS/,
+  );
+  await assert.rejects(loadConfig({ REPORT_SUBMISSION_RATE_LIMIT: "0" }), /REPORT_SUBMISSION_RATE_LIMIT/);
 });
