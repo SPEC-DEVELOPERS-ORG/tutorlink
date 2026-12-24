@@ -16,6 +16,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
   const revisions = new Map();
   let revisionSequence = 0;
   const audit = [];
+  const notifications = [];
   const appliedDocuments = [];
   const submittedDocumentMarks = [];
   const rejectedDocumentRetentionSchedules = [];
@@ -44,6 +45,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     profiles,
     users: { findById: async () => user, save: async () => {} },
     auditLog: { create: async (records) => { audit.push(...records); } },
+    notifications: { createBestEffort: async (notification) => { notifications.push(notification); } },
     documents: {
       getTutorDocuments: async () => currentDocuments,
       validatePendingDocumentChanges: async () => {},
@@ -62,6 +64,7 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     profiles,
     revisions,
     audit,
+    notifications,
     appliedDocuments,
     submittedDocumentMarks,
     rejectedDocumentRetentionSchedules,
@@ -125,6 +128,10 @@ test('initial submission creates a revision and approval publishes without verif
   assert.equal(decision.profile.publishedProfile.fullName, 'Aster Tutor');
   assert.equal(decision.revision.status, 'Approved');
   assert.equal(context.audit.length, 2);
+  assert.equal(context.notifications.length, 1);
+  assert.equal(context.notifications[0].userId, context.userId);
+  assert.equal(context.notifications[0].eventType, 'TutorProfileApproved');
+  assert.match(context.notifications[0].deduplicationKey, /^profile-revision:revision-1:event-/);
 });
 
 test('minor edits publish immediately; material edits use a ProfileRevision', async () => {
@@ -185,6 +192,7 @@ test('correction and resubmission reuse the revision and preserve submitted snap
   await context.service.create(context.userId, valid);
   const submitted = await context.service.submit(context.userId);
   await decide(context, 'requestChanges', 'Please correct the institution.', submitted.revision);
+  assert.equal(context.notifications[0].eventType, 'TutorProfileChangesRequested');
   const edited = await context.service.update(context.userId, { institution: 'Corrected University' });
   assert.equal(edited._id, submitted.revision._id);
   const resubmitted = await context.service.submit(context.userId);

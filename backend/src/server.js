@@ -44,10 +44,12 @@ const tutorVerificationModule = createTutorVerificationModule({
   config,
   withDatabaseTransaction,
 });
+const notificationModule = createNotificationModule();
 const tutorProfileModule = createTutorProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
   documentService: tutorVerificationModule.service,
+  notifications: notificationModule.requestNotifications,
 });
 const reviewModule = createReviewModule({
   authenticate: authModule.authenticate,
@@ -55,7 +57,6 @@ const reviewModule = createReviewModule({
   updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
   transactionRunner: withDatabaseTransaction,
 });
-const notificationModule = createNotificationModule();
 const notificationRoutes = notificationModule.createRoutes({
   authenticate: authModule.authenticate,
 });
@@ -77,6 +78,7 @@ const administrationModule = createAdministrationModule({
     countRequests: tutoringRequestModule.countRequests,
   },
   documentService: tutorVerificationModule.service,
+  notifications: notificationModule.requestNotifications,
   reportOutcomeNotifications: notificationModule.requestNotifications,
   reportSubmissionRateLimiter: authModule.reportSubmissionRateLimiter,
   withTransaction: withDatabaseTransaction,

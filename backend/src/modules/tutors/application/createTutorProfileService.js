@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { credentialFields, editableFields, fail, materialFields, profileSnapshot, validateForSubmission, validateProfileInput } from './profileRules.js';
 
-export default function createTutorProfileService({ profiles, users, auditLog, documents, withTransaction = async (work) => work(undefined), clock = () => new Date() }) {
+export default function createTutorProfileService({ profiles, users, auditLog, documents, notifications, withTransaction = async (work) => work(undefined), clock = () => new Date() }) {
   async function own(userId, options) {
     const profile = await profiles.findByUserId(userId, options);
     if (!profile) fail('RESOURCE_NOT_FOUND', 'Tutor profile was not found.', 404);
@@ -123,7 +123,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
   async function finalizeRevision(actorUserId, profileId, decision, reason, expectedSubmissionEventId) {
     if (!['approve', 'reject', 'requestChanges'].includes(decision)) fail('VALIDATION_FAILED', 'Decision must be approve, reject, or requestChanges.');
     if (!expectedSubmissionEventId) fail('SUBMISSION_EVENT_REQUIRED', 'Reload the pending revision and include its latest submissionEventId.', 400);
-    return withTransaction(async (session) => {
+    const result = await withTransaction(async (session) => {
       const profile = await profiles.findById(profileId, { session });
       if (!profile) fail('RESOURCE_NOT_FOUND', 'Tutor profile was not found.', 404);
       const revision = await currentRevision(profile, { session });
@@ -187,6 +187,19 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
       }], { session });
       return { profile, revision };
     });
+    const notificationByDecision = {
+      approve: { eventType: 'TutorProfileApproved', message: 'Your tutor profile review was approved.' },
+      reject: { eventType: 'TutorProfileRejected', message: 'Your tutor profile review was rejected.' },
+      requestChanges: { eventType: 'TutorProfileChangesRequested', message: 'Changes were requested for your tutor profile.' },
+    };
+    await notifications?.createBestEffort?.({
+      userId: result.profile.userId,
+      ...notificationByDecision[decision],
+      relatedResourceType: 'tutorProfile',
+      relatedResourceId: result.profile._id,
+      deduplicationKey: `profile-revision:${result.revision._id}:${result.revision.revisionEvents.at(-1)._id}`,
+    });
+    return result;
   }
 
   return {

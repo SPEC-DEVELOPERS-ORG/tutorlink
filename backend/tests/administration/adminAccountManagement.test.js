@@ -15,7 +15,7 @@ const targetUserId = '507f1f77bcf86cd799439012';
 const updatedAt = new Date('2026-12-20T00:00:00.000Z');
 
 function createService(overrides = {}) {
-  const calls = { warnings: [], audits: [], accountChanges: [] };
+  const calls = { warnings: [], audits: [], accountChanges: [], notifications: [] };
   const accounts = {
     async listAccounts(filters) {
       calls.listFilters = filters;
@@ -59,6 +59,9 @@ function createService(overrides = {}) {
     accounts,
     AccountWarning,
     AuditLog,
+    notifications: overrides.notifications ?? {
+      async createBestEffort(notification) { calls.notifications.push(notification); },
+    },
     withTransaction,
   });
   return { service, calls };
@@ -99,6 +102,9 @@ test('warning creation stores the warning and audit record in one transaction', 
   assert.equal(calls.audits[0].options.session.id, 'transaction-1');
   assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_WARNING_ISSUED');
   assert.equal(calls.audits[0].documents[0].targetId, targetUserId);
+  assert.equal(calls.notifications[0].userId, targetUserId);
+  assert.equal(calls.notifications[0].eventType, 'WarningIssued');
+  assert.equal(calls.notifications[0].deduplicationKey, 'warning:warning-1:issued');
 });
 
 test('warning history uses the same public id field as warning creation', async () => {
@@ -140,6 +146,8 @@ test('status changes call Auth and audit within the same transaction', async () 
   assert.equal(calls.audits[0].options.session.id, 'transaction-1');
   assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_STATUS_CHANGED:suspended');
   assert.equal(calls.audits[0].documents[0].reason, 'Repeated safety violations.');
+  assert.equal(calls.notifications[0].eventType, 'AccountSuspended');
+  assert.match(calls.notifications[0].deduplicationKey, /^account-status:.+:suspended$/);
 });
 
 test('account reactivation records the supplied reason in the audit entry', async () => {
@@ -155,6 +163,27 @@ test('account reactivation records the supplied reason in the audit entry', asyn
   assert.equal(calls.accountChanges[0].reason, ' Reviewed and cleared. ');
   assert.equal(calls.audits[0].documents[0].action, 'ACCOUNT_STATUS_CHANGED:active');
   assert.equal(calls.audits[0].documents[0].reason, 'Reviewed and cleared.');
+  assert.equal(calls.notifications.length, 0);
+});
+
+test('notification failure does not undo a committed account warning', async () => {
+  const calls = { notifications: 0 };
+  const { service, calls: serviceCalls } = createService({
+    notifications: {
+      async createBestEffort() {
+        calls.notifications += 1;
+        return null;
+      },
+    },
+  });
+  const warning = await service.issueWarning({
+    actorUserId,
+    userId: targetUserId,
+    reason: 'Repeatedly missed a scheduled session.',
+  });
+  assert.equal(warning.id, 'warning-1');
+  assert.equal(calls.notifications, 1);
+  assert.equal(serviceCalls.audits.length, 1);
 });
 
 test('admin routes require administrator authorization', async (context) => {
