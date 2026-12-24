@@ -11,6 +11,7 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
   const saved = [];
   const queries = [];
   const aggregations = [];
+  const aggregationSessions = [];
   const sessions = [];
   const paginationCalls = {};
   const reviewRows = [
@@ -43,7 +44,7 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     static aggregate(pipeline) {
       aggregations.push(pipeline);
       const aggregate = {
-        session() { return this; },
+        session(session) { aggregationSessions.push(session); return this; },
         exec: async () => [{ ratingAvg: 5, ratingCount: 1 }],
       };
       return aggregate;
@@ -74,6 +75,7 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     saved,
     queries,
     aggregations,
+    aggregationSessions,
     sessions,
     paginationCalls,
     moderationReview,
@@ -162,6 +164,7 @@ test('moderation records the administrator decision and refreshes visible tutor 
   assert.equal(context.moderationReview.moderationReason, 'The review contains inappropriate personal information.');
   assert.equal(context.moderationReview.saveOptions.session, session);
   assert.equal(context.sessions.at(-1), session);
+  assert.equal(context.aggregationSessions.at(-1), session);
   assert.deepEqual(context.aggregations.at(-1)[0], {
     $match: { tutorId, moderationStatus: 'Visible' },
   });
