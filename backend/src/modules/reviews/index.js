@@ -4,6 +4,7 @@ import TutorProfile from '../tutors/infrastructure/models/TutorProfile.js';
 import User from '../auth/infrastructure/models/User.js';
 import { withDatabaseTransaction } from '../../config/database.js';
 import createReviewService from './application/reviewService.js';
+import createReviewReportTargetService from './application/reportTargetService.js';
 import createReviewController from './presentation/reviewController.js';
 import createReviewRoutes from './presentation/reviewRoutes.js';
 
@@ -14,8 +15,9 @@ export default function createReviewModule({
   transactionRunner = withDatabaseTransaction,
   models = {},
 }) {
+  const ReviewModel = models.Review ?? Review;
   const service = createReviewService({
-    Review: models.Review ?? Review,
+    Review: ReviewModel,
     TutoringRequest: models.TutoringRequest ?? TutoringRequest,
     TutorProfile: models.TutorProfile ?? TutorProfile,
     User: models.User ?? User,
@@ -24,5 +26,6 @@ export default function createReviewModule({
   });
   const controller = createReviewController({ service });
   const routes = createReviewRoutes({ controller, authenticate, authorizeRoles });
-  return { ...routes, service, controller };
+  const reportTargets = createReviewReportTargetService({ Review: ReviewModel });
+  return { ...routes, service, controller, reportTargets };
 }

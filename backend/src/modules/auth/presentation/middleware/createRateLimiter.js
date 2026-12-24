@@ -1,7 +1,7 @@
 import { rateLimit } from 'express-rate-limit';
 import AuthError from '../../domain/AuthError.js';
 
-export default function createRateLimiter({ windowMs, limit }) {
+export default function createRateLimiter({ windowMs, limit, keyGenerator }) {
   if (!Number.isSafeInteger(windowMs) || windowMs <= 0) {
     throw new TypeError('Rate-limit window must be a positive integer in milliseconds.');
   }
@@ -12,6 +12,7 @@ export default function createRateLimiter({ windowMs, limit }) {
   return rateLimit({
     windowMs,
     limit,
+    ...(keyGenerator ? { keyGenerator } : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler(_request, _response, next) {

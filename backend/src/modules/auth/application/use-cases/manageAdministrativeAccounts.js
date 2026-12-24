@@ -42,6 +42,10 @@ export default function createManageAdministrativeAccounts({
     return userRepository.listForAdministration(filters);
   }
 
+  async function countUsers() {
+    return userRepository.countUsers();
+  }
+
   async function changeStatus({
     actorUserId,
     userId,
@@ -91,5 +95,5 @@ export default function createManageAdministrativeAccounts({
     return updated;
   }
 
-  return { listAccounts, getAccount, changeStatus };
+  return { listAccounts, countUsers, getAccount, changeStatus };
 }

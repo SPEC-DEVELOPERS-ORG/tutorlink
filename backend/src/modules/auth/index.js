@@ -37,6 +37,7 @@ const defaultRateLimits = Object.freeze({
   login: Object.freeze({ windowMs: 15 * 60_000, limit: 10 }),
   registration: Object.freeze({ windowMs: 60 * 60_000, limit: 5 }),
   password: Object.freeze({ windowMs: 15 * 60_000, limit: 5 }),
+  reportSubmission: Object.freeze({ windowMs: 60 * 60_000, limit: 5 }),
 });
 
 export default function createAuthModule({
@@ -218,6 +219,10 @@ export default function createAuthModule({
     login: createRateLimiter(rateLimits.login),
     registration: createRateLimiter(rateLimits.registration),
     password: createRateLimiter(rateLimits.password),
+    reportSubmission: createRateLimiter({
+      ...rateLimits.reportSubmission,
+      keyGenerator: (request) => `reporter:${request.auth.userId}`,
+    }),
   };
   const requireDashboardCsrfMiddleware = requireDashboardCsrf({
     csrfTokens,
@@ -240,6 +245,7 @@ export default function createAuthModule({
     revokeUserSessions,
     getRequestContactDetails,
     administrativeAccounts,
+    reportSubmissionRateLimiter: rateLimiters.reportSubmission,
     authenticate,
     authorizeRoles,
     requireResourceOwner,

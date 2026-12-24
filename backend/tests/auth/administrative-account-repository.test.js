@@ -76,6 +76,21 @@ test('administrative list uses safe fields, stable pagination, and escaped name 
   assert.equal(Object.hasOwn(result.items[0], 'credentialVersion'), false);
 });
 
+test('administrative user count returns the aggregate user count only', async () => {
+  let filter;
+  const repository = new MongoAuthUserRepository({
+    User: {
+      countDocuments(value) {
+        filter = value;
+        return { exec: async () => 23 };
+      },
+    },
+  });
+
+  assert.equal(await repository.countUsers(), 23);
+  assert.deepEqual(filter, {});
+});
+
 test('status update checks the expected update time and saves with its transaction session', async () => {
   const account = document({});
   let selectedFilter;

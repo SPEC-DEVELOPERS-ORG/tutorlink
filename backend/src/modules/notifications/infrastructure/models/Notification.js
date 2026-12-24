@@ -19,6 +19,7 @@ const notificationEventTypes = [
   'CredentialVerificationResult',
   'WarningIssued',
   'AccountSuspended',
+  'ReportOutcome',
 ];
 
 const notificationSchema = new mongoose.Schema(
@@ -32,7 +33,7 @@ const notificationSchema = new mongoose.Schema(
     message: { type: String, required: true, trim: true, maxlength: 500 },
     relatedResourceType: {
       type: String,
-      enum: ['tutoringRequest', 'tutorProfile', 'verificationDocument', 'review', 'user'],
+      enum: ['tutoringRequest', 'tutorProfile', 'verificationDocument', 'review', 'user', 'report'],
     },
     relatedResourceId: mongoose.Schema.Types.ObjectId,
     deduplicationKey: { type: String, required: true, select: false },
