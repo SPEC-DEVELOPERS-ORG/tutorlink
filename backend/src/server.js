@@ -74,6 +74,7 @@ const administrationModule = createAdministrationModule({
     countRequests: tutoringRequestModule.countRequests,
   },
   documentService: tutorVerificationModule.service,
+  reportOutcomeNotifications: notificationModule.requestNotifications,
   reportSubmissionRateLimiter: authModule.reportSubmissionRateLimiter,
   withTransaction: withDatabaseTransaction,
 });

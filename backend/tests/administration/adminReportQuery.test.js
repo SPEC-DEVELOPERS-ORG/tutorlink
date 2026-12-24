@@ -133,6 +133,7 @@ test('report handling saves the decision and audit record in one transaction', a
     targetId,
     reasonCategory: 'safety_concern',
     handlingLevel: 2,
+    reporterUserId: '507f1f77bcf86cd799439077',
     status: 'Open',
     async save({ session: saveSession }) { calls.savedSession = saveSession; },
     toObject() { return { ...this }; },
@@ -141,6 +142,10 @@ test('report handling saves the decision and audit record in one transaction', a
     findById(id) {
       assert.equal(id, reportId);
       return {
+        select(fields) {
+          calls.reportSelect = fields;
+          return this;
+        },
         session(querySession) {
           calls.reportSession = querySession;
           return this;
@@ -152,9 +157,15 @@ test('report handling saves the decision and audit record in one transaction', a
   const AuditLog = {
     async create([entry], options) { calls.audit = { entry, session: options.session }; },
   };
+  const reportOutcomeNotifications = {
+    async create(notification, options) {
+      calls.notification = { notification, session: options.session };
+    },
+  };
   const service = createAdminReportQueryService({
     Report,
     AuditLog,
+    reportOutcomeNotifications,
     withTransaction: async (callback) => {
       calls.transactionSession = session;
       return callback(session);
@@ -172,12 +183,18 @@ test('report handling saves the decision and audit record in one transaction', a
   assert.equal(report.resolvedBy, targetId);
   assert.equal(report.resolutionNote, 'Evidence reviewed and action completed.');
   assert.equal(calls.reportSession, session);
+  assert.equal(calls.reportSelect, '+reporterUserId');
   assert.equal(calls.savedSession, session);
   assert.equal(calls.audit.session, session);
   assert.equal(calls.audit.entry.actorUserId, targetId);
   assert.equal(calls.audit.entry.reason, report.resolutionNote);
   assert.equal(calls.audit.entry.targetType, 'Report');
   assert.equal(calls.audit.entry.targetId, reportId);
+  assert.equal(calls.notification.session, session);
+  assert.equal(calls.notification.notification.userId, report.reporterUserId);
+  assert.equal(calls.notification.notification.eventType, 'ReportOutcome');
+  assert.equal(calls.notification.notification.relatedResourceId, reportId);
+  assert.equal(calls.notification.notification.deduplicationKey, `report:${reportId}:outcome:Resolved`);
   assert.equal(result.status, 'Resolved');
   assert.equal(Object.hasOwn(result, 'reporterUserId'), false);
 });
@@ -192,7 +209,11 @@ test('report handling rejects invalid IDs and closed reports', async () => {
   const service = createAdminReportQueryService({
     Report: {
       findById() {
-        return { session() { return this; }, async exec() { return closedReport; } };
+        return {
+          select() { return this; },
+          session() { return this; },
+          async exec() { return closedReport; },
+        };
       },
     },
     AuditLog: { create() { throw new Error('A closed report must not be audited as changed.'); } },

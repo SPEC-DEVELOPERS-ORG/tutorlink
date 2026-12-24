@@ -23,6 +23,7 @@ export default function createAdministrationModule({
   reviewModeration,
   statistics,
   documentService,
+  reportOutcomeNotifications,
   reportSubmissionRateLimiter,
   withTransaction,
   models = {},
@@ -58,6 +59,7 @@ export default function createAdministrationModule({
     Report: models.Report ?? Report,
     AuditLog: models.AuditLog ?? AuditLog,
     statistics,
+    reportOutcomeNotifications,
     withTransaction,
   });
   const reportController = createAdminReportController({ service: reportService });

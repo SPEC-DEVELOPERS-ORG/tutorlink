@@ -63,6 +63,7 @@ export default function createAdminReportQueryService({
   Report,
   AuditLog,
   statistics,
+  reportOutcomeNotifications,
   withTransaction,
 }) {
   async function listReports({ page, limit, status, handlingLevel, targetType }) {
@@ -94,7 +95,10 @@ export default function createAdminReportQueryService({
     if (typeof withTransaction !== 'function') throw new TypeError('A transaction runner is required for report decisions.');
 
     return withTransaction(async (session) => {
-      const report = await Report.findById(reportId).session(session).exec();
+      const report = await Report.findById(reportId)
+        .select('+reporterUserId')
+        .session(session)
+        .exec();
       if (!report) throw notFound();
       if (['Resolved', 'Dismissed'].includes(report.status)) throw conflict();
 
@@ -111,6 +115,21 @@ export default function createAdminReportQueryService({
         outcome: 'Allowed',
         correlationId: randomUUID(),
       }], { session });
+      if (
+        report.handlingLevel === 2
+        && ['Resolved', 'Dismissed'].includes(status)
+        && report.reporterUserId
+        && typeof reportOutcomeNotifications?.create === 'function'
+      ) {
+        await reportOutcomeNotifications.create({
+          userId: report.reporterUserId,
+          eventType: 'ReportOutcome',
+          message: `Your safety report was ${status.toLowerCase()}.`,
+          relatedResourceType: 'report',
+          relatedResourceId: report._id,
+          deduplicationKey: `report:${report._id}:outcome:${status}`,
+        }, { session });
+      }
       return reportDto(report.toObject());
     });
   }
