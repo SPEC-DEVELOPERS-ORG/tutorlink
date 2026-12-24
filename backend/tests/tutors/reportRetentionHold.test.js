@@ -17,7 +17,7 @@ function query(value, calls, label) {
   };
 }
 
-function setup({ documents = [], activeHold = false, review = { tutorId: targetUserId }, jobs = [] } = {}) {
+function setup({ documents = [], activeHold = false, review = { tutorId: targetUserId }, jobs = [], matchedCount } = {}) {
   const calls = { audits: [], updates: [], transactionCalls: 0, documentFilters: [] };
   let currentActiveHold = activeHold;
   const service = createVerificationDocumentService({
@@ -43,7 +43,7 @@ function setup({ documents = [], activeHold = false, review = { tutorId: targetU
       },
       async updateMany(filter, update, options) {
         calls.updates.push({ filter, update, options });
-        return { matchedCount: documents.filter((doc) => doc.storageState !== 'Deleted'
+        return { matchedCount: matchedCount ?? documents.filter((doc) => doc.storageState !== 'Deleted'
           && !doc.retentionDeletionStartedAt).length };
       },
     },
@@ -272,5 +272,29 @@ test('both operations require the caller session', async () => {
     service.recoverReportRetentionHold,
   ]) {
     await assert.rejects(operation({ targetType: 'user', targetId: targetUserId }), TypeError);
+  }
+});
+
+test('hold placement and recovery reject when a document can no longer be fenced', async (context) => {
+  for (const [operation, code] of [
+    ['placeReportRetentionHold', 'REPORT_RETENTION_HOLD_CONFLICT'],
+    ['recoverReportRetentionHold', 'REPORT_RETENTION_RECOVERY_CONFLICT'],
+  ]) {
+    await context.test(operation, async () => {
+      const { service, calls } = setup({
+        documents: [
+          { _id: 'doc-1', storageState: 'Available' },
+          { _id: 'doc-2', storageState: 'CleanupPending' },
+        ],
+        matchedCount: 1,
+      });
+
+      await assert.rejects(service[operation]({
+        targetType: 'user', targetId: targetUserId, session,
+      }), { code, statusCode: 409 });
+      assert.equal(calls.updates.length, 1);
+      assert.equal(calls.updates[0].options.session, session);
+      assert.deepEqual(calls.audits, []);
+    });
   }
 });

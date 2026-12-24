@@ -49,6 +49,7 @@ function setup() {
                 storageState: 'CleanupPending',
                 cleanupJobStatus: 'NeedsReview',
                 cleanupOutcome: 'RequiresReconciliation',
+                storageKey: 'private-storage-key',
               }],
             },
           }];
@@ -124,7 +125,7 @@ test('report decision validation requires a supported status and reason', () => 
   }
 });
 
-test('report handling saves the decision and audit record in one transaction', async () => {
+function decisionSetup({ handlingLevel = 2, initialStatus = 'Open' } = {}) {
   const session = { id: 'admin-report-session' };
   const calls = { transactionSession: undefined, reportSession: undefined, savedSession: undefined, audit: undefined };
   const report = {
@@ -132,9 +133,9 @@ test('report handling saves the decision and audit record in one transaction', a
     targetType: 'user',
     targetId,
     reasonCategory: 'safety_concern',
-    handlingLevel: 2,
+    handlingLevel,
     reporterUserId: '507f1f77bcf86cd799439077',
-    status: 'Open',
+    status: initialStatus,
     async save({ session: saveSession }) { calls.savedSession = saveSession; },
     toObject() { return { ...this }; },
   };
@@ -172,6 +173,11 @@ test('report handling saves the decision and audit record in one transaction', a
     },
   });
 
+  return { session, calls, report, service };
+}
+
+test('report handling saves the decision and audit record in one transaction', async () => {
+  const { session, calls, report, service } = decisionSetup();
   const result = await service.handleReport({
     actorUserId: targetId,
     reportId,
@@ -197,6 +203,43 @@ test('report handling saves the decision and audit record in one transaction', a
   assert.equal(calls.notification.notification.deduplicationKey, `report:${reportId}:outcome:Resolved`);
   assert.equal(result.status, 'Resolved');
   assert.equal(Object.hasOwn(result, 'reporterUserId'), false);
+});
+
+test('reporter notifications are limited to final decisions on level 2 reports', async (context) => {
+  for (const { handlingLevel, status, action, notify } of [
+    { handlingLevel: 1, status: 'Resolved', action: 'RESOLVED', notify: false },
+    { handlingLevel: 2, status: 'Under Review', action: 'UNDER_REVIEW', notify: false },
+    { handlingLevel: 2, status: 'Dismissed', action: 'DISMISSED', notify: true },
+    { handlingLevel: 3, status: 'Dismissed', action: 'DISMISSED', notify: false },
+  ]) {
+    await context.test(`level ${handlingLevel}: ${status}`, async () => {
+      const initialStatus = status === 'Under Review' ? 'Open' : 'Under Review';
+      const { session, calls, report, service } = decisionSetup({ handlingLevel, initialStatus });
+      const result = await service.handleReport({
+        actorUserId: targetId, reportId, status, reason: '  Evidence reviewed.  ',
+      });
+
+      assert.equal(result.status, status);
+      assert.equal(result.resolvedBy, status === 'Under Review' ? undefined : targetId);
+      assert.equal(result.resolutionNote, 'Evidence reviewed.');
+      assert.equal(calls.audit.entry.action, `REPORT_STATUS_CHANGED:${action}`);
+      if (notify) {
+        assert.deepEqual(calls.notification, {
+          session,
+          notification: {
+            userId: report.reporterUserId,
+            eventType: 'ReportOutcome',
+            message: 'Your safety report was dismissed.',
+            relatedResourceType: 'report',
+            relatedResourceId: reportId,
+            deduplicationKey: `report:${reportId}:outcome:Dismissed`,
+          },
+        });
+      } else {
+        assert.equal(calls.notification, undefined);
+      }
+    });
+  }
 });
 
 test('report handling rejects invalid IDs and closed reports', async () => {
@@ -275,8 +318,14 @@ test('report listing route requires administrator authorization', async (context
         calls.stats += 1;
         return { totalUsers: 1, approvedTutors: 2, tutoringRequests: 3 };
       },
-      async handleReport() {
+      async handleReport(input) {
         calls.handle += 1;
+        assert.deepEqual(input, {
+          actorUserId: '507f1f77bcf86cd799439011',
+          reportId,
+          status: 'Resolved',
+          reason: 'Reviewed.',
+        });
         return { id: reportId, status: 'Resolved' };
       },
     },
@@ -318,4 +367,16 @@ test('report listing route requires administrator authorization', async (context
   assert.equal(allowedStats.status, 200);
   assert.equal(deniedDecision.status, 403);
   assert.deepEqual(calls, { list: 1, stats: 1, handle: 0 });
+
+  const allowedDecision = await fetch(`${url}/${reportId}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-test-role': 'administrator' },
+    body: JSON.stringify({ status: 'Resolved', reason: '  Reviewed.  ' }),
+  });
+  assert.equal(allowedDecision.status, 200);
+  assert.deepEqual(await allowedDecision.json(), {
+    success: true,
+    data: { id: reportId, status: 'Resolved' },
+  });
+  assert.equal(calls.handle, 1);
 });

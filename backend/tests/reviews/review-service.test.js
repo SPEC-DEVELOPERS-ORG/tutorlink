@@ -7,7 +7,7 @@ const tutorId = '65a000000000000000000002';
 const requestId = '65a000000000000000000003';
 const reviewId = '65a000000000000000000004';
 
-function setup({ request = { _id: requestId, parentId, tutorId, status: 'Completed' }, duplicate = false } = {}) {
+function setup({ request = { _id: requestId, parentId, tutorId, status: 'Completed' }, duplicate = false, initialModerationStatus = 'Visible', ratingSummary = [{ ratingAvg: 5, ratingCount: 1 }] } = {}) {
   const saved = [];
   const queries = [];
   const aggregations = [];
@@ -31,7 +31,7 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     _id: reviewId,
     tutorId,
     rating: 4,
-    moderationStatus: 'Visible',
+    moderationStatus: initialModerationStatus,
     async save(options) { moderationReview.saveOptions = options; },
   };
   class Review {
@@ -45,7 +45,7 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
       aggregations.push(pipeline);
       const aggregate = {
         session(session) { aggregationSessions.push(session); return this; },
-        exec: async () => [{ ratingAvg: 5, ratingCount: 1 }],
+        exec: async () => ratingSummary,
       };
       return aggregate;
     }
@@ -201,4 +201,47 @@ test('review moderation requires valid IDs, status, reason, and transaction sess
     status: 'Hidden',
     reason: 'Reason.',
   }), TypeError);
+});
+
+test('hiding the last visible review clears the tutor rating summary', async () => {
+  const { service, getSummaryUpdate } = setup({ ratingSummary: [] });
+  const session = { id: 'moderation-transaction' };
+
+  await service.moderateReview({
+    reviewId, actorUserId: parentId, status: 'Hidden', reason: 'Removed from public view.', session,
+  });
+
+  assert.deepEqual(getSummaryUpdate(), { id: tutorId, ratingAvg: 0, ratingCount: 0, session });
+});
+
+test('restoring a hidden review refreshes the public rating summary', async () => {
+  const { service, moderationReview, getSummaryUpdate } = setup({
+    initialModerationStatus: 'Hidden',
+    ratingSummary: [{ ratingAvg: 4, ratingCount: 1 }],
+  });
+  const session = { id: 'moderation-transaction' };
+
+  const result = await service.moderateReview({
+    reviewId, actorUserId: parentId, status: 'Visible', reason: '  Restored after review.  ', session,
+  });
+
+  assert.equal(moderationReview.moderationStatus, 'Visible');
+  assert.equal(moderationReview.saveOptions.session, session);
+  assert.equal(result.moderationReason, 'Restored after review.');
+  assert.deepEqual(getSummaryUpdate(), { id: tutorId, ratingAvg: 4, ratingCount: 1, session });
+});
+
+test('a missing review cannot change the tutor rating summary', async () => {
+  const { service, aggregations, getSummaryUpdate } = setup();
+
+  await assert.rejects(service.moderateReview({
+    reviewId: requestId,
+    actorUserId: parentId,
+    status: 'Hidden',
+    reason: 'Review flagged.',
+    session: { id: 'moderation-transaction' },
+  }), { code: 'RESOURCE_NOT_FOUND', statusCode: 404 });
+
+  assert.deepEqual(aggregations, []);
+  assert.equal(getSummaryUpdate(), undefined);
 });

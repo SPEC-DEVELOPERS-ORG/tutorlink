@@ -6,6 +6,7 @@ import createAdminReviewModerationService from '../../src/modules/administration
 import createAdminReviewController from '../../src/modules/administration/presentation/adminReviewController.js';
 import createAdminReviewRoutes from '../../src/modules/administration/presentation/adminReviewRoutes.js';
 import { reviewModerationBody } from '../../src/modules/administration/presentation/adminReviewValidation.js';
+import ReviewError from '../../src/modules/reviews/domain/ReviewError.js';
 import AdministrationError from '../../src/modules/administration/domain/AdministrationError.js';
 import authorizeRoles from '../../src/modules/auth/presentation/middleware/authorizeRoles.js';
 import { handleAppError } from '../../src/app.js';
@@ -65,9 +66,22 @@ test('review moderation delegates in the transaction and audits the decision', a
 });
 
 test('only administrators can moderate a review over HTTP', async (context) => {
-  const controller = createAdminReviewController({
-    service: { async moderate(input) { return { id: input.reviewId, moderationStatus: input.status }; } },
+  const createAudit = context.mock.fn(async () => {});
+  const service = createAdminReviewModerationService({
+    async moderateReview(input) {
+      if (input.reviewId !== reviewId) {
+        throw new ReviewError({
+          code: 'RESOURCE_NOT_FOUND',
+          message: 'The requested resource was not found.',
+          statusCode: 404,
+        });
+      }
+      return { id: input.reviewId, moderationStatus: input.status };
+    },
+    AuditLog: { create: createAudit },
+    withTransaction: async (work) => work({ id: 'moderation-session' }),
   });
+  const controller = createAdminReviewController({ service });
   const app = express();
   app.use(express.json());
   app.use('/api/v1/admin', createAdminReviewRoutes({
@@ -102,4 +116,17 @@ test('only administrators can moderate a review over HTTP', async (context) => {
     success: true,
     data: { id: reviewId, moderationStatus: 'Hidden' },
   });
+
+  const missing = await fetch(url.replace(reviewId, '507f1f77bcf86cd799439015'), {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-test-role': 'administrator' },
+    body: JSON.stringify({ status: 'Hidden', reason: 'Reason.' }),
+  });
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), {
+    success: false,
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'The requested resource was not found.',
+  });
+  assert.equal(createAudit.mock.callCount(), 1);
 });

@@ -6,7 +6,7 @@ import createReportSubmissionService from '../../src/modules/administration/appl
 const reporterUserId = '507f1f77bcf86cd799439011';
 const targetId = '507f1f77bcf86cd799439012';
 
-function setup({ reportError, auditError, holdError, recoveryError, recoveryResult } = {}) {
+function setup({ reportError, auditError, holdError, holdResult, recoveryError, recoveryResult } = {}) {
   const calls = {
     reportWrites: [], auditWrites: [], holdCalls: [], recoveryCalls: [], targetCalls: [],
     transactionCalls: 0, committed: 0, rolledBack: 0,
@@ -53,7 +53,7 @@ function setup({ reportError, auditError, holdError, recoveryError, recoveryResu
       placeReportRetentionHold: async (input) => {
         calls.holdCalls.push(input);
         if (holdError) throw holdError;
-        return { outcome: 'Held', tutorId: targetId, fencedDocumentIds: [] };
+        return holdResult ?? { outcome: 'Held', tutorId: targetId, fencedDocumentIds: [] };
       },
       recoverReportRetentionHold: async (input) => {
         calls.recoveryCalls.push(input);
@@ -225,4 +225,57 @@ test('report persistence failure prevents the audit write and propagates for rol
   assert.equal(calls.auditWrites.length, 0);
   assert.equal(calls.committed, 0);
   assert.equal(calls.rolledBack, 1);
+});
+
+test('ordinary reports do not place document holds', async () => {
+  const { service, calls } = setup();
+
+  const result = await service.createReport(request({ reasonCategory: 'spam' }));
+
+  assert.equal(result.handlingLevel, 1);
+  assert.equal(calls.reportWrites[0].documents[0].documentPreservationStatus, 'NotRequired');
+  assert.deepEqual(calls.holdCalls, []);
+  assert.deepEqual(calls.recoveryCalls, []);
+});
+
+test('a safety report can be filed when the target has no documents to preserve', async () => {
+  const { service, calls } = setup({ holdResult: { outcome: 'NoDocuments' } });
+
+  const result = await service.createReport(request());
+
+  assert.equal(result.handlingLevel, 2);
+  assert.equal(result.status, 'Open');
+  assert.equal(calls.reportWrites[0].documents[0].documentPreservationStatus, 'NoDocuments');
+  assert.equal(calls.auditWrites.length, 1);
+  assert.deepEqual(calls.recoveryCalls, []);
+});
+
+test('recovery revalidates a review in the new transaction and flags unfinished cleanup', async () => {
+  const holdError = Object.assign(new Error('deletion started'), { code: 'RETENTION_DELETION_IN_PROGRESS' });
+  const { service, calls } = setup({
+    holdError,
+    recoveryResult: {
+      outcome: 'Partial',
+      fencedDocumentIds: [],
+      crossedDeletionBoundaryDocuments: [{
+        documentId: '507f1f77bcf86cd799439014',
+        storageState: 'CleanupPending',
+        cleanupJobStatus: 'NeedsReview',
+        cleanupOutcome: 'StorageDeletedMetadataPending',
+      }],
+    },
+  });
+
+  const result = await service.createReport(request({ targetType: 'review' }));
+
+  assert.deepEqual(calls.targetCalls, [
+    { reviewId: targetId, reporterUserId, session: calls.holdCalls[0].session },
+    { reviewId: targetId, reporterUserId, session: calls.recoveryCalls[0].session },
+  ]);
+  assert.notEqual(calls.targetCalls[0].session, calls.targetCalls[1].session);
+  const [{ documents: [report], options }] = calls.reportWrites;
+  assert.equal(options.session, calls.targetCalls[1].session);
+  assert.equal(report.documentPreservationStatus, 'PartialFailure');
+  assert.equal(report.documentPreservationFailure.followUpRequired, true);
+  assert.equal(Object.hasOwn(result, 'documentPreservationFailure'), false);
 });

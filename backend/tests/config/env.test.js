@@ -19,6 +19,8 @@ const configEnvironment = {
   AUTH_REGISTRATION_RATE_LIMIT: "",
   AUTH_PASSWORD_RATE_WINDOW_MS: "",
   AUTH_PASSWORD_RATE_LIMIT: "",
+  REPORT_SUBMISSION_RATE_WINDOW_MS: "",
+  REPORT_SUBMISSION_RATE_LIMIT: "",
 };
 
 const maxTimerDelayMs = 2_147_483_647;
@@ -207,5 +209,27 @@ test("HTTP drain and server selection timeouts cannot equal the overall timeout"
       }),
       /SHUTDOWN_TIMEOUT_MS must exceed/,
     );
+  }
+});
+
+test("report submission rate limiting has defaults and accepts timer-safe overrides", async () => {
+  const { default: defaults } = await loadConfig();
+  assert.deepEqual(defaults.auth.rateLimits.reportSubmission, { windowMs: 3_600_000, limit: 5 });
+
+  const { default: overridden } = await loadConfig({
+    REPORT_SUBMISSION_RATE_WINDOW_MS: String(maxTimerDelayMs),
+    REPORT_SUBMISSION_RATE_LIMIT: "1",
+  });
+  assert.deepEqual(overridden.auth.rateLimits.reportSubmission, { windowMs: maxTimerDelayMs, limit: 1 });
+});
+
+test("report submission rate limiting rejects nonpositive, fractional, and overflowing settings", async () => {
+  for (const [key, value] of [
+    ["REPORT_SUBMISSION_RATE_WINDOW_MS", "0"],
+    ["REPORT_SUBMISSION_RATE_WINDOW_MS", String(maxTimerDelayMs + 1)],
+    ["REPORT_SUBMISSION_RATE_LIMIT", "0"],
+    ["REPORT_SUBMISSION_RATE_LIMIT", "1.5"],
+  ]) {
+    await assert.rejects(loadConfig({ [key]: value }), new RegExp(key));
   }
 });
