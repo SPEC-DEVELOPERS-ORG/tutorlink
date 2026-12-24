@@ -53,3 +53,44 @@ test('Report rejects an invalid reason category through schema validation', asyn
   const report = new Report(reportValues({ reasonCategory: 'unknown' }));
   await assert.rejects(report.validate(), mongoose.Error.ValidationError);
 });
+
+test('Report defaults preservation state to NotRequired and persists recovery details', async () => {
+  const report = new Report(reportValues());
+  await report.validate();
+  assert.equal(report.documentPreservationStatus, 'NotRequired');
+
+  report.documentPreservationStatus = 'PartialFailure';
+  report.documentPreservationFailure = {
+    reason: 'RETENTION_DELETION_IN_PROGRESS',
+    occurredAt: new Date('2026-12-01T00:00:00.000Z'),
+    followUpRequired: true,
+    fencedDocumentIds: [new mongoose.Types.ObjectId()],
+    crossedDeletionBoundaryDocuments: [{
+      documentId: new mongoose.Types.ObjectId(),
+      storageState: 'CleanupPending',
+      cleanupJobStatus: 'NeedsReview',
+      cleanupOutcome: 'RequiresReconciliation',
+    }],
+  };
+
+  await report.validate();
+  assert.equal(report.documentPreservationStatus, 'PartialFailure');
+  assert.equal(report.documentPreservationFailure.followUpRequired, true);
+  assert.equal(report.documentPreservationFailure.crossedDeletionBoundaryDocuments[0].cleanupJobStatus, 'NeedsReview');
+  assert.equal(JSON.stringify(report).includes('storageKey'), false);
+});
+
+test('Report rejects invalid preservation status or recovery outcome', async () => {
+  const report = new Report(reportValues({
+    documentPreservationStatus: 'Maybe',
+    documentPreservationFailure: {
+      reason: 'UNKNOWN',
+      occurredAt: new Date(),
+      followUpRequired: true,
+      fencedDocumentIds: [],
+      crossedDeletionBoundaryDocuments: [],
+    },
+  }));
+
+  await assert.rejects(report.validate(), mongoose.Error.ValidationError);
+});
