@@ -26,6 +26,8 @@ export function ScreenContainer({ children, scroll = true, style, topSafeArea = 
   );
 }
 
+export default ScreenContainer;
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: tokens.colors.background },
   content: { flex: 1, padding: tokens.spacing.lg, gap: tokens.spacing.md },
