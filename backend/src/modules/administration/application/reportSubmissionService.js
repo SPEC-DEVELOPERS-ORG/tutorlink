@@ -14,6 +14,14 @@ function cannotReportSelf() {
   });
 }
 
+function reportTemporarilyUnavailable() {
+  return new AdministrationError({
+    code: 'REPORT_SUBMISSION_TEMPORARILY_UNAVAILABLE',
+    message: 'The report cannot be submitted right now. Please try again later.',
+    statusCode: 409,
+  });
+}
+
 function requireTransactionRunner(withTransaction) {
   if (typeof withTransaction !== 'function') {
     throw new TypeError('A transaction runner is required for report submission.');
@@ -29,7 +37,6 @@ function submissionDto(report) {
     handlingLevel: report.handlingLevel,
     immediateChildSafetyRisk: report.immediateChildSafetyRisk,
     status: report.status,
-    documentPreservationStatus: report.documentPreservationStatus,
     createdAt: report.createdAt,
   };
 }
@@ -131,32 +138,41 @@ export default function createReportSubmissionService({
       if (typeof documentService?.recoverReportRetentionHold !== 'function') {
         throw new TypeError('A4 report retention recovery operation is required after a deletion-boundary conflict.');
       }
-      return withTransaction(async (recoverySession) => {
-        await validateTarget({ submission, reporterUserId, session: recoverySession });
-        const recovery = await documentService.recoverReportRetentionHold({
-          targetType: submission.targetType,
-          targetId: submission.targetId,
-          session: recoverySession,
+      try {
+        return await withTransaction(async (recoverySession) => {
+          await validateTarget({ submission, reporterUserId, session: recoverySession });
+          const recovery = await documentService.recoverReportRetentionHold({
+            targetType: submission.targetType,
+            targetId: submission.targetId,
+            session: recoverySession,
+          });
+          const failure = recovery.outcome === 'Partial'
+            ? {
+              reason: 'RETENTION_DELETION_IN_PROGRESS',
+              occurredAt: new Date(),
+              followUpRequired: recovery.crossedDeletionBoundaryDocuments.some(
+                (document) => document.storageState !== 'Deleted',
+              ),
+              fencedDocumentIds: recovery.fencedDocumentIds,
+              crossedDeletionBoundaryDocuments: recovery.crossedDeletionBoundaryDocuments,
+            }
+            : undefined;
+          const preservationStatus = failure
+            ? 'PartialFailure'
+            : (recovery.outcome === 'NoDocuments' ? 'NoDocuments' : 'Protected');
+          return persistSubmission({
+            reporterUserId,
+            submission,
+            session: recoverySession,
+            preservation: { status: preservationStatus, failure },
+          });
         });
-        const failure = recovery.outcome === 'Partial'
-          ? {
-            reason: 'RETENTION_DELETION_IN_PROGRESS',
-            occurredAt: new Date(),
-            followUpRequired: true,
-            fencedDocumentIds: recovery.fencedDocumentIds,
-            crossedDeletionBoundaryDocuments: recovery.crossedDeletionBoundaryDocuments,
-          }
-          : undefined;
-        const preservationStatus = failure
-          ? 'PartialFailure'
-          : (recovery.outcome === 'NoDocuments' ? 'NoDocuments' : 'Protected');
-        return persistSubmission({
-          reporterUserId,
-          submission,
-          session: recoverySession,
-          preservation: { status: preservationStatus, failure },
-        });
-      });
+      } catch (recoveryError) {
+        if (recoveryError?.code === 'RETENTION_DELETION_IN_PROGRESS') {
+          throw reportTemporarilyUnavailable();
+        }
+        throw recoveryError;
+      }
     }
   }
 

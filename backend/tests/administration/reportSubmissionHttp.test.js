@@ -142,7 +142,7 @@ test('POST /api/v1/reports authenticates parent/tutor, derives reporter, holds a
     assert.equal(validResponse.status, 201);
     assert.equal(validBody.success, true);
     assert.equal(validBody.data.handlingLevel, 2);
-    assert.equal(validBody.data.documentPreservationStatus, 'Protected');
+    assert.equal(Object.hasOwn(validBody.data, 'documentPreservationStatus'), false);
     assert.equal(Object.hasOwn(validBody.data, 'reporterUserId'), false);
     assert.equal(Object.hasOwn(validBody.data, 'documentPreservationFailure'), false);
     assert.equal(context.calls.reports[0].input.reporterUserId, parentId);

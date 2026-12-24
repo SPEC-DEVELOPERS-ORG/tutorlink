@@ -6,7 +6,7 @@ import createReportSubmissionService from '../../src/modules/administration/appl
 const reporterUserId = '507f1f77bcf86cd799439011';
 const targetId = '507f1f77bcf86cd799439012';
 
-function setup({ reportError, auditError, holdError, recoveryResult } = {}) {
+function setup({ reportError, auditError, holdError, recoveryError, recoveryResult } = {}) {
   const calls = {
     reportWrites: [], auditWrites: [], holdCalls: [], recoveryCalls: [], targetCalls: [],
     transactionCalls: 0, committed: 0, rolledBack: 0,
@@ -57,15 +57,16 @@ function setup({ reportError, auditError, holdError, recoveryResult } = {}) {
       },
       recoverReportRetentionHold: async (input) => {
         calls.recoveryCalls.push(input);
+        if (recoveryError) throw recoveryError;
         return recoveryResult ?? {
           outcome: 'Partial',
           tutorId: targetId,
           fencedDocumentIds: ['507f1f77bcf86cd799439013'],
           crossedDeletionBoundaryDocuments: [{
             documentId: '507f1f77bcf86cd799439014',
-            storageState: 'CleanupPending',
-            cleanupJobStatus: 'NeedsReview',
-            cleanupOutcome: 'RequiresReconciliation',
+            storageState: 'Deleted',
+            cleanupJobStatus: 'NotAvailable',
+            cleanupOutcome: 'Deleted',
           }],
         };
       },
@@ -112,6 +113,7 @@ test('creates a report and audit record in one transaction with server-derived f
   assert.equal(audit.outcome, 'Allowed');
   assert.equal(typeof audit.correlationId, 'string');
   assert.equal(result.id, '507f1f77bcf86cd799439099');
+  assert.equal(Object.hasOwn(result, 'documentPreservationStatus'), false);
   assert.equal(calls.holdCalls.length, 1);
   assert.equal(calls.holdCalls[0].targetType, 'user');
   assert.equal(calls.holdCalls[0].targetId, targetId);
@@ -145,12 +147,24 @@ test('recovers a deletion-boundary conflict in a separate transaction and flags 
   assert.equal(calls.holdCalls[0].session.id, 'session-1');
   assert.equal(calls.recoveryCalls[0].session.id, 'session-2');
   assert.equal(calls.reportWrites[0].documents[0].documentPreservationStatus, 'PartialFailure');
-  assert.equal(calls.reportWrites[0].documents[0].documentPreservationFailure.followUpRequired, true);
+  assert.equal(calls.reportWrites[0].documents[0].documentPreservationFailure.followUpRequired, false);
   assert.equal(calls.auditWrites.length, 2);
   assert.equal(calls.auditWrites[1].documents[0].action, 'REPORT_PRESERVATION_FAILURE_FLAGGED');
   assert.equal(calls.auditWrites[1].options.session.id, 'session-2');
-  assert.equal(result.documentPreservationStatus, 'PartialFailure');
+  assert.equal(Object.hasOwn(result, 'documentPreservationStatus'), false);
   assert.equal(Object.hasOwn(result, 'documentPreservationFailure'), false);
+});
+
+test('does not reveal target document state when deletion is still active', async () => {
+  const holdError = Object.assign(new Error('deletion started'), { code: 'RETENTION_DELETION_IN_PROGRESS' });
+  const recoveryError = Object.assign(new Error('deletion started'), { code: 'RETENTION_DELETION_IN_PROGRESS' });
+  const { service, calls } = setup({ holdError, recoveryError });
+  await assert.rejects(service.createReport(request()), {
+    code: 'REPORT_SUBMISSION_TEMPORARILY_UNAVAILABLE',
+    message: 'The report cannot be submitted right now. Please try again later.',
+    statusCode: 409,
+  });
+  assert.equal(calls.reportWrites.length, 0);
 });
 
 test('rejects a user reporting their own account before persistence', async () => {

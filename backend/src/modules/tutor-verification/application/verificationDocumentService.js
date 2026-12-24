@@ -556,6 +556,25 @@ export default function createVerificationDocumentService({
     ));
     const alreadyHeld = await hasActiveRetentionHold(tutorId, { session });
 
+    const keyedBoundaryDocuments = crossed.filter((document) => (
+      document.storageState !== 'Deleted' && document.storageKey
+    ));
+    const cleanupJobs = keyedBoundaryDocuments.length
+      ? await inSession(
+        StorageCleanupJob.find({
+          objectKey: { $in: keyedBoundaryDocuments.map((document) => document.storageKey) },
+        }).select('objectKey status lastErrorCode'),
+        session,
+      ).lean().exec()
+      : [];
+    const jobsByObjectKey = new Map(cleanupJobs.map((job) => [job.objectKey, job]));
+    if (crossed.some((document) => {
+      if (document.storageState === 'Deleted') return false;
+      const job = document.storageKey ? jobsByObjectKey.get(document.storageKey) : null;
+      return !job || !['NeedsReview', 'Completed'].includes(job.status);
+    })) {
+      throw retentionDeletionInProgress();
+    }
     if (eligible.length) {
       const result = await VerificationDocument.updateMany(
         {
@@ -578,19 +597,6 @@ export default function createVerificationDocumentService({
         session,
       });
     }
-
-    const keyedBoundaryDocuments = crossed.filter((document) => (
-      document.storageState !== 'Deleted' && document.storageKey
-    ));
-    const cleanupJobs = keyedBoundaryDocuments.length
-      ? await inSession(
-        StorageCleanupJob.find({
-          objectKey: { $in: keyedBoundaryDocuments.map((document) => document.storageKey) },
-        }).select('objectKey status lastErrorCode'),
-        session,
-      ).lean().exec()
-      : [];
-    const jobsByObjectKey = new Map(cleanupJobs.map((job) => [job.objectKey, job]));
 
     return {
       outcome: crossed.length ? 'Partial' : (alreadyHeld ? 'AlreadyHeld' : 'Recovered'),

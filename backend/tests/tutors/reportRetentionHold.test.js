@@ -169,7 +169,7 @@ test('normal placement is a no-op when the target has no tutor documents', async
   assert.equal(calls.audits.length, 0);
 });
 
-test('recovery fences remaining documents and reports crossed-boundary cleanup outcomes without keys', async () => {
+test('recovery refuses to accept a hold while a cleanup worker still has deletion authority', async () => {
   const documents = [
     { _id: 'doc-1', storageState: 'Available' },
     {
@@ -180,38 +180,52 @@ test('recovery fences remaining documents and reports crossed-boundary cleanup o
   ];
   const jobs = [{
     objectKey: 'private/object-key',
-    status: 'NeedsReview',
-    lastErrorCode: 'CLEANUP_FINALIZATION_FAILED',
+    status: 'Processing',
   }];
   const { calls, service } = setup({ documents, jobs });
 
+  await assert.rejects(service.recoverReportRetentionHold({
+    targetType: 'user', targetId: targetUserId, session,
+  }), { code: 'RETENTION_DELETION_IN_PROGRESS', statusCode: 409 });
+  assert.equal(calls.updates.length, 0);
+  assert.equal(calls.jobSession, session);
+  assert.equal(calls.transactionCalls, 0);
+});
+
+test('recovery accepts a terminal cleanup exception and marks it for administrator follow-up', async () => {
+  const documents = [
+    { _id: 'doc-1', storageState: 'Available' },
+    { _id: 'doc-2', storageState: 'CleanupPending', storageKey: 'private/object-key', retentionDeletionStartedAt: new Date() },
+    { _id: 'doc-3', storageState: 'Deleted' },
+  ];
+  const jobs = [{
+    objectKey: 'private/object-key', status: 'NeedsReview', lastErrorCode: 'CLEANUP_FINALIZATION_FAILED',
+  }];
+  const { calls, service } = setup({ documents, jobs });
   const result = await service.recoverReportRetentionHold({
     targetType: 'user', targetId: targetUserId, session,
   });
-
-  assert.deepEqual(result, {
-    outcome: 'Partial',
-    tutorId: tutor._id,
-    fencedDocumentIds: ['doc-1'],
-    crossedDeletionBoundaryDocuments: [
-      {
-        documentId: 'doc-2',
-        storageState: 'CleanupPending',
-        cleanupJobStatus: 'NeedsReview',
-        cleanupOutcome: 'StorageDeletedMetadataPending',
-      },
-      {
-        documentId: 'doc-3',
-        storageState: 'Deleted',
-        cleanupJobStatus: 'NotAvailable',
-        cleanupOutcome: 'Deleted',
-      },
-    ],
-  });
+  assert.equal(result.outcome, 'Partial');
+  assert.deepEqual(result.fencedDocumentIds, ['doc-1']);
+  assert.deepEqual(result.crossedDeletionBoundaryDocuments.map((document) => document.cleanupOutcome), [
+    'StorageDeletedMetadataPending', 'Deleted',
+  ]);
   assert.equal(calls.updates[0].options.session, session);
   assert.equal(calls.jobSession, session);
-  assert.equal(JSON.stringify(result).includes('private/object-key'), false);
-  assert.equal(calls.transactionCalls, 0);
+});
+
+test('recovery identifies historical deletion without marking it as actionable work', async () => {
+  const { calls, service } = setup({
+    documents: [{ _id: 'doc-3', storageState: 'Deleted', retentionDeletionStartedAt: new Date() }],
+  });
+  const result = await service.recoverReportRetentionHold({
+    targetType: 'user', targetId: targetUserId, session,
+  });
+  assert.equal(result.outcome, 'Partial');
+  assert.deepEqual(result.crossedDeletionBoundaryDocuments, [{
+    documentId: 'doc-3', storageState: 'Deleted', cleanupJobStatus: 'NotAvailable', cleanupOutcome: 'Deleted',
+  }]);
+  assert.equal(calls.updates.length, 0);
 });
 
 test('normal placement rejects a deleted document that crossed the deletion boundary', async () => {
