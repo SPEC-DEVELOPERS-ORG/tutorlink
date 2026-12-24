@@ -17,7 +17,7 @@ export function validateLoginForm(phoneNumber, password) {
   return errors;
 }
 
-export function validateRegisterForm({ fullName, phoneNumber, password, confirmPassword }) {
+export function validateRegisterForm({ fullName, phoneNumber, password, confirmPassword, role, category }) {
   const errors = {};
   if ((fullName || '').trim().length < 2) {
     errors.fullName = 'Full name must be at least 2 characters.';
@@ -36,6 +36,7 @@ export function validateRegisterForm({ fullName, phoneNumber, password, confirmP
   } else if (password !== confirmPassword) {
     errors.confirmPassword = 'Passwords do not match.';
   }
+  if (role === 'tutor' && !category) errors.category = 'Select your tutor eligibility category.';
   return errors;
 }
 
@@ -82,6 +83,7 @@ export function validateParentProfile({ fullName, email }) {
 
 export function validateTutorProfile(input) {
   const errors = {};
+  if (!(input.category || '').trim()) errors.category = 'Select a tutor eligibility category.';
   if (!(input.neighborhood || '').trim()) errors.neighborhood = 'Select a Jimma neighborhood.';
   if (!input.subjects || input.subjects.length === 0) errors.subjects = 'Select at least one subject.';
   if (!input.gradeLevels || input.gradeLevels.length === 0) {
@@ -100,6 +102,7 @@ export function validateTutorProfile(input) {
   if ((input.education || '').trim().length < 3) {
     errors.education = 'Enter your education qualification.';
   }
+  if (!(input.institution || '').trim()) errors.institution = 'Enter your school or institution.';
   const years = Number(input.experienceYears);
   if (!Number.isFinite(years) || years < 0 || years > 60) {
     errors.experienceYears = 'Enter valid years of experience (0-60).';

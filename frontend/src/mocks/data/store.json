@@ -1,0 +1,8 @@
+{
+  "meta": {
+    "description": "Shared TutorLink mock-data store. Feature-specific fictional records will be added in their respective phases (R1, R2, R3).",
+    "version": 1,
+    "simulated": true
+  },
+  "collections": {}
+}

@@ -1,9 +1,12 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
+import express from "express";
 import { createApp, handleAppError } from "../../src/app.js";
 import createAuthModule from "../../src/modules/auth/index.js";
 import createParentProfileModule from "../../src/modules/parents/index.js";
 import createTutorProfileModule from "../../src/modules/tutors/index.js";
+import createAdminVerificationDocumentRoutes from "../../src/modules/tutor-verification/presentation/adminVerificationDocumentRoutes.js";
+import createAdminAccountRoutes from "../../src/modules/administration/presentation/adminAccountRoutes.js";
 
 let server;
 let baseUrl;
@@ -123,6 +126,68 @@ test("unknown routes return 404", async () => {
   assert.equal(response.status, 404);
   assert.equal(body.status, "error");
   assert.equal(body.message, "Route /unknown-route not found");
+});
+
+test("document router audits a non-administrator denial before the broad tutor admin router", async () => {
+  const auditEntries = [];
+  const authenticate = () => (request, _response, next) => {
+    request.auth = { userId: "65a000000000000000000001", role: "parent" };
+    next();
+  };
+  const tutorRoutes = express.Router();
+  const adminTutorRoutes = express.Router();
+  adminTutorRoutes.use(authenticate());
+  adminTutorRoutes.use((_request, response) => response.sendStatus(403));
+  const administrationRoutes = createAdminAccountRoutes({
+    controller: {
+      listUsers() {},
+      getUser() {},
+      getWarnings() {},
+      issueWarning() {},
+      changeUserStatus() {},
+    },
+    authenticate,
+    authorizeRoles: (role) => (request, response, next) => {
+      if (request.auth?.role !== role) return response.sendStatus(403);
+      return next();
+    },
+  });
+  const AuditLog = { create: async (entry) => { auditEntries.push(entry); } };
+  const tutorVerificationAdminRoutes = createAdminVerificationDocumentRoutes({
+    controller: { streamTutorDocument: (_request, response) => response.sendStatus(200) },
+    authenticate,
+    authorizeRoles: (role) => (request, response, next) => {
+      if (request.auth?.role !== role) return response.sendStatus(403);
+      return next();
+    },
+    AuditLog,
+  });
+  const integrationApp = createApp({
+    isDatabaseConnected: () => true,
+    readinessState: { isShuttingDown: false },
+    authModule: { authRoutes: express.Router(), userAccountRoutes: express.Router() },
+    parentProfileRoutes: express.Router(),
+    tutorProfileRoutes: express.Router(),
+    tutorModule: { tutorRoutes, adminTutorRoutes },
+    administrationRoutes,
+    tutorVerificationAdminRoutes,
+    adminDashboardOrigin,
+  });
+  const integrationServer = integrationApp.listen(0);
+  try {
+    await new Promise((resolve, reject) => {
+      integrationServer.once("listening", resolve);
+      integrationServer.once("error", reject);
+    });
+    const response = await fetch(
+      `http://127.0.0.1:${integrationServer.address().port}/api/v1/admin/tutors/65a000000000000000000002/documents/65a000000000000000000003/content`,
+    );
+    assert.equal(response.status, 403);
+    assert.equal(auditEntries.length, 1);
+    assert.equal(auditEntries[0].outcome, "Denied");
+  } finally {
+    await new Promise((resolve, reject) => integrationServer.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("profile routes are required and mounted with B2 authentication", async () => {

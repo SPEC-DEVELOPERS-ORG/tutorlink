@@ -12,7 +12,7 @@ import { submitReview } from '../services/reviewsApi';
 
 export function ReviewFormScreen({ navigation, route, onSubmit }) {
   const requestId = route?.params?.requestId;
-  const requestStatus = route?.params?.status || 'Completed';
+  const requestStatus = route?.params?.status || '';
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [ratingError, setRatingError] = useState(null);

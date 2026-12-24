@@ -39,11 +39,17 @@ export default function createAuthenticate({
       if (!session || session.userId !== claims.userId) return next(unauthorized());
 
       let user = await userRepository.findById(claims.userId);
+      if (user?.status === 'suspended' && userRepository.reactivateExpiredSuspension) {
+        user = await userRepository.reactivateExpiredSuspension(user.id, clock()) ?? user;
+      }
       if (!user) return next(unauthorized());
 
       if ((session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)) {
         session = await sessionRepository.findActiveById(claims.sessionId, clock());
         user = await userRepository.findById(claims.userId);
+        if (user?.status === 'suspended' && userRepository.reactivateExpiredSuspension) {
+          user = await userRepository.reactivateExpiredSuspension(user.id, clock()) ?? user;
+        }
         if (!session || session.userId !== claims.userId || !user) {
           return next(unauthorized());
         }

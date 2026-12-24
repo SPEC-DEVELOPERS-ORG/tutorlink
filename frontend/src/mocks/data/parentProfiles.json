@@ -1,0 +1,50 @@
+{
+  "meta": {
+    "description": "Fictional parent profile data for standalone mock testing only. Not real user data.",
+    "simulated": true
+  },
+  "activeParentId": "mock-parent-001",
+  "profiles": [
+    {
+      "userId": "mock-parent-001",
+      "learnerGrade": "Grade 7-8",
+      "subjects": ["Mathematics", "English"],
+      "neighborhood": "Ginjo Guduru",
+      "createdAt": "2026-12-01T09:00:00.000Z",
+      "updatedAt": "2026-12-10T14:30:00.000Z"
+    }
+  ],
+  "referenceOptions": {
+    "gradeLevels": [
+      "Grade 1-4",
+      "Grade 5-6",
+      "Grade 7-8",
+      "Grade 9-10",
+      "Grade 11-12"
+    ],
+    "subjects": [
+      "Mathematics",
+      "English",
+      "Physics",
+      "Chemistry",
+      "Biology",
+      "Afaan Oromoo",
+      "Amharic",
+      "Civics & Ethical Education",
+      "Geography",
+      "History",
+      "ICT / Computer Science"
+    ],
+    "neighborhoods": [
+      "Bossa Addis Ketema",
+      "Ginjo Guduru",
+      "Hermata Mentina",
+      "Jiren",
+      "Kitto",
+      "Mendera Kochi",
+      "Merkato",
+      "Saris",
+      "Seto Semero"
+    ]
+  }
+}

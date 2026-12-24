@@ -2,13 +2,16 @@ import TutorProfile from '../tutors/infrastructure/models/TutorProfile.js';
 import ProfileRevision from '../tutors/infrastructure/models/ProfileRevision.js';
 import VerificationDocument from './infrastructure/models/VerificationDocument.js';
 import StorageCleanupJob from './infrastructure/models/StorageCleanupJob.js';
+import DocumentRetentionHold from './infrastructure/models/DocumentRetentionHold.js';
 import Report from '../administration/infrastructure/models/Report.js';
 import Review from '../reviews/infrastructure/models/Review.js';
+import AuditLog from '../administration/infrastructure/models/AuditLog.js';
 import createVerificationDocumentService from './application/verificationDocumentService.js';
 import createVerificationDocumentController from './presentation/verificationDocumentController.js';
 import createVerificationDocumentRoutes from './presentation/verificationDocumentRoutes.js';
 import createSupabaseStorageAdapter from './infrastructure/storage/createSupabaseStorageAdapter.js';
 import createScheduledDocumentCleanupRoutes from './presentation/scheduledDocumentCleanupRoutes.js';
+import createAdminVerificationDocumentRoutes from './presentation/adminVerificationDocumentRoutes.js';
 
 export default function createTutorVerificationModule({
   authenticate,
@@ -31,8 +34,10 @@ export default function createTutorVerificationModule({
     ProfileRevision: models.ProfileRevision ?? ProfileRevision,
     VerificationDocument: models.VerificationDocument ?? VerificationDocument,
     StorageCleanupJob: models.StorageCleanupJob ?? StorageCleanupJob,
+    DocumentRetentionHold: models.DocumentRetentionHold ?? DocumentRetentionHold,
     Report: models.Report ?? Report,
     Review: models.Review ?? Review,
+    AuditLog: models.AuditLog ?? AuditLog,
     storage: storageAdapter,
     maxUploadBytes: config?.storage?.maxUploadBytes,
     withDatabaseTransaction,
@@ -49,6 +54,12 @@ export default function createTutorVerificationModule({
     service,
     secret: config?.scheduler?.secret,
   });
+  const adminRoutes = createAdminVerificationDocumentRoutes({
+    controller,
+    authenticate,
+    authorizeRoles,
+    AuditLog: models.AuditLog ?? AuditLog,
+  });
 
-  return { routes, scheduledCleanupRoutes, service, controller, storage: storageAdapter };
+  return { routes, adminRoutes, scheduledCleanupRoutes, service, controller, storage: storageAdapter };
 }

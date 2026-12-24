@@ -29,6 +29,28 @@ describe('H2 auth API contract', () => {
     }));
   });
 
+  test('registration sends only fields accepted by the account endpoint', async () => {
+    await authApi.register({
+      fullName: 'Test Tutor',
+      phoneNumber: '+251911111111',
+      password: 'synthetic-password',
+      role: 'tutor',
+      category: 'QualifiedTeacher',
+      acknowledgments: { termsAccepted: '2026-01-01T00:00:00.000Z' },
+    });
+    expect(apiRequest).toHaveBeenCalledWith('/auth/register', expect.objectContaining({
+      method: 'POST',
+      body: {
+        fullName: 'Test Tutor',
+        phoneNumber: '+251911111111',
+        password: 'synthetic-password',
+        role: 'tutor',
+      },
+      skipAuth: true,
+      headers: { 'x-client-type': 'mobile' },
+    }));
+  });
+
   test('logout sends the captured refresh token for mobile revocation', async () => {
     await authApi.logout('synthetic-refresh-token');
     expect(apiRequest).toHaveBeenCalledWith('/auth/logout', expect.objectContaining({

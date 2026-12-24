@@ -41,6 +41,20 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     const hasAddedDocuments = changes.some((change) => change.operation === 'add' || change.operation === 'replace');
     return retainedDocuments.length > 0 || hasAddedDocuments;
   }
+  function documentIdsAfterChanges({ current, changes }) {
+    const removedIds = new Set(changes
+      .filter((change) => change.operation === 'remove' || change.operation === 'replace')
+      .map((change) => String(change.documentId).toLowerCase()));
+    const retainedIds = current
+      .filter((document) => !removedIds.has(String(document.id).toLowerCase()))
+      .map((document) => document.id);
+    const addedIds = changes.flatMap((change) => {
+      if (change.operation === 'add') return [change.documentId];
+      if (change.operation === 'replace') return [change.replacementDocumentId];
+      return [];
+    });
+    return [...new Set([...retainedIds, ...addedIds].map(String))];
+  }
   function revisionSnapshot(profile, fullName, overrides = {}) {
     return { ...profileSnapshot(profile), fullName, ...overrides };
   }
@@ -90,6 +104,11 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     const eventType = revision.revisionEvents.some((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED') ? 'RESUBMITTED' : 'SUBMITTED';
     revision.status = 'Submitted';
     revision.submittedAt = clock();
+    await documents.markDocumentsSubmitted(
+      profile._id,
+      documentIdsAfterChanges(documentState),
+      { submittedAt: revision.submittedAt, session },
+    );
     revision.reviewerUserId = undefined;
     revision.reviewedAt = undefined;
     revision.decisionReason = undefined;
@@ -132,6 +151,15 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Approved';
         revision.status = 'Approved';
       } else if (decision === 'reject') {
+        const rejectedUploadIds = revision.documentChanges.flatMap((change) =>
+          change.operation === 'add' ? [change.documentId]
+            : change.operation === 'replace' ? [change.replacementDocumentId] : [],
+        );
+        await documents.scheduleRetentionAfterRevisionRejection(
+          profile._id,
+          rejectedUploadIds,
+          { decidedAt: clock(), session },
+        );
         revision.status = 'Rejected';
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Rejected';
       } else {
