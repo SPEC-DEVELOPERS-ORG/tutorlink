@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import AdministrationError from '../domain/AdministrationError.js';
+
 const reportFields = [
   'targetType',
   'targetId',
@@ -44,7 +47,24 @@ function reportDto(report) {
   return dto;
 }
 
-export default function createAdminReportQueryService({ Report }) {
+function invalid(message) {
+  return new AdministrationError({ code: 'VALIDATION_FAILED', message, statusCode: 400 });
+}
+
+function notFound() {
+  return new AdministrationError({ code: 'RESOURCE_NOT_FOUND', message: 'Report not found.', statusCode: 404 });
+}
+
+function conflict() {
+  return new AdministrationError({ code: 'INVALID_STATE', message: 'The report is already closed.', statusCode: 409 });
+}
+
+export default function createAdminReportQueryService({
+  Report,
+  AuditLog,
+  statistics,
+  withTransaction,
+}) {
   async function listReports({ page, limit, status, handlingLevel, targetType }) {
     const filter = {};
     if (status !== undefined) filter.status = status;
@@ -65,5 +85,49 @@ export default function createAdminReportQueryService({ Report }) {
     return { items: reports.map(reportDto), total, page, limit };
   }
 
-  return { listReports };
+  async function handleReport({ actorUserId, reportId, status, reason }) {
+    if (!/^[a-f\d]{24}$/i.test(reportId ?? '')) throw invalid('A valid report ID is required.');
+    if (!['Under Review', 'Resolved', 'Dismissed'].includes(status)) throw invalid('status is invalid.');
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
+      throw invalid('A decision reason of 1 to 1000 characters is required.');
+    }
+    if (typeof withTransaction !== 'function') throw new TypeError('A transaction runner is required for report decisions.');
+
+    return withTransaction(async (session) => {
+      const report = await Report.findById(reportId).session(session).exec();
+      if (!report) throw notFound();
+      if (['Resolved', 'Dismissed'].includes(report.status)) throw conflict();
+
+      report.status = status;
+      report.resolvedBy = ['Resolved', 'Dismissed'].includes(status) ? actorUserId : undefined;
+      report.resolutionNote = reason.trim();
+      await report.save({ session });
+      await AuditLog.create([{
+        actorUserId,
+        action: `REPORT_STATUS_CHANGED:${status.toUpperCase().replaceAll(' ', '_')}`,
+        reason: reason.trim(),
+        targetType: 'Report',
+        targetId: report._id,
+        outcome: 'Allowed',
+        correlationId: randomUUID(),
+      }], { session });
+      return reportDto(report.toObject());
+    });
+  }
+
+  async function getStatistics() {
+    if (!statistics || ['countUsers', 'countApprovedTutors', 'countRequests'].some(
+      (operation) => typeof statistics[operation] !== 'function',
+    )) {
+      throw new TypeError('Platform statistics interfaces are not configured.');
+    }
+    const [totalUsers, approvedTutors, tutoringRequests] = await Promise.all([
+      statistics.countUsers(),
+      statistics.countApprovedTutors(),
+      statistics.countRequests(),
+    ]);
+    return { totalUsers, approvedTutors, tutoringRequests };
+  }
+
+  return { listReports, handleReport, getStatistics };
 }

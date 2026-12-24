@@ -10,6 +10,7 @@ const updatedAt = new Date('2026-12-20T00:00:00.000Z');
 function createAccounts({ role = 'tutor', status = 'active' } = {}) {
   const calls = { changes: [], revocations: [] };
   const userRepository = {
+    async countUsers() { return 23; },
     async findForAdministration(userId) {
       return {
         id: userId,
@@ -35,6 +36,11 @@ function createAccounts({ role = 'tutor', status = 'active' } = {}) {
     }),
   };
 }
+
+test('administrative account service exposes a user count for aggregate statistics', async () => {
+  const { service } = createAccounts();
+  assert.equal(await service.countUsers(), 23);
+});
 
 test('suspension updates account status and revokes sessions in the shared transaction', async () => {
   const { service, calls } = createAccounts();

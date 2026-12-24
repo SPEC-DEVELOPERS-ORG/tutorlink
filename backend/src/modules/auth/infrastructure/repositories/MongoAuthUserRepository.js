@@ -94,6 +94,10 @@ export default class MongoAuthUserRepository extends AuthUserRepository {
     };
   }
 
+  async countUsers() {
+    return this.User.countDocuments({}).exec();
+  }
+
   async findForAdministration(userId) {
     const document = await this.User.findById(userId).lean().exec();
     return toAdministrativeAccountRecord(document);

@@ -44,7 +44,9 @@ export default function createReportSubmissionService({
 }) {
   async function validateTarget({ submission, reporterUserId, session }) {
     if (submission.targetType === 'user') {
-      if (submission.targetId === reporterUserId) throw cannotReportSelf();
+      if (String(submission.targetId).toLowerCase() === String(reporterUserId).toLowerCase()) {
+        throw cannotReportSelf();
+      }
       await accounts.getAccount(submission.targetId);
       return;
     }

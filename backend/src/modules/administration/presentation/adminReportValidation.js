@@ -37,3 +37,19 @@ export function reportListFilters(query) {
     targetType: query.targetType,
   };
 }
+
+export function reportDecisionBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw invalid('A report decision body is required.');
+  }
+  if (Object.keys(body).some((key) => !['status', 'reason'].includes(key))) {
+    throw invalid('The body contains unsupported fields.');
+  }
+  if (!['Under Review', 'Resolved', 'Dismissed'].includes(body.status)) {
+    throw invalid('status must be Under Review, Resolved, or Dismissed.');
+  }
+  if (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.trim().length > 1000) {
+    throw invalid('A decision reason of 1 to 1000 characters is required.');
+  }
+  return { status: body.status, reason: body.reason.trim() };
+}

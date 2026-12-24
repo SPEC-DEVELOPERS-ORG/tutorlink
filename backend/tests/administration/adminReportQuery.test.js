@@ -5,7 +5,10 @@ import test from 'node:test';
 import createAdminReportQueryService from '../../src/modules/administration/application/adminReportQueryService.js';
 import createAdminReportController from '../../src/modules/administration/presentation/adminReportController.js';
 import createAdminReportRoutes from '../../src/modules/administration/presentation/adminReportRoutes.js';
-import { reportListFilters } from '../../src/modules/administration/presentation/adminReportValidation.js';
+import {
+  reportDecisionBody,
+  reportListFilters,
+} from '../../src/modules/administration/presentation/adminReportValidation.js';
 import AdministrationError from '../../src/modules/administration/domain/AdministrationError.js';
 import authorizeRoles from '../../src/modules/auth/presentation/middleware/authorizeRoles.js';
 import { handleAppError } from '../../src/app.js';
@@ -105,11 +108,160 @@ test('report listing filters use bounded pages and reject unsupported values', (
   }
 });
 
+test('report decision validation requires a supported status and reason', () => {
+  assert.deepEqual(reportDecisionBody({ status: 'Resolved', reason: 'Reviewed evidence.' }), {
+    status: 'Resolved',
+    reason: 'Reviewed evidence.',
+  });
+  for (const body of [
+    undefined,
+    [],
+    { status: 'Open', reason: 'Try again.' },
+    { status: 'Dismissed', reason: ' ' },
+    { status: 'Resolved', reason: 'ok', resolvedBy: targetId },
+  ]) {
+    assert.throws(() => reportDecisionBody(body), AdministrationError);
+  }
+});
+
+test('report handling saves the decision and audit record in one transaction', async () => {
+  const session = { id: 'admin-report-session' };
+  const calls = { transactionSession: undefined, reportSession: undefined, savedSession: undefined, audit: undefined };
+  const report = {
+    _id: reportId,
+    targetType: 'user',
+    targetId,
+    reasonCategory: 'safety_concern',
+    handlingLevel: 2,
+    status: 'Open',
+    async save({ session: saveSession }) { calls.savedSession = saveSession; },
+    toObject() { return { ...this }; },
+  };
+  const Report = {
+    findById(id) {
+      assert.equal(id, reportId);
+      return {
+        session(querySession) {
+          calls.reportSession = querySession;
+          return this;
+        },
+        async exec() { return report; },
+      };
+    },
+  };
+  const AuditLog = {
+    async create([entry], options) { calls.audit = { entry, session: options.session }; },
+  };
+  const service = createAdminReportQueryService({
+    Report,
+    AuditLog,
+    withTransaction: async (callback) => {
+      calls.transactionSession = session;
+      return callback(session);
+    },
+  });
+
+  const result = await service.handleReport({
+    actorUserId: targetId,
+    reportId,
+    status: 'Resolved',
+    reason: 'Evidence reviewed and action completed.',
+  });
+
+  assert.equal(report.status, 'Resolved');
+  assert.equal(report.resolvedBy, targetId);
+  assert.equal(report.resolutionNote, 'Evidence reviewed and action completed.');
+  assert.equal(calls.reportSession, session);
+  assert.equal(calls.savedSession, session);
+  assert.equal(calls.audit.session, session);
+  assert.equal(calls.audit.entry.actorUserId, targetId);
+  assert.equal(calls.audit.entry.reason, report.resolutionNote);
+  assert.equal(calls.audit.entry.targetType, 'Report');
+  assert.equal(calls.audit.entry.targetId, reportId);
+  assert.equal(result.status, 'Resolved');
+  assert.equal(Object.hasOwn(result, 'reporterUserId'), false);
+});
+
+test('report handling rejects invalid IDs and closed reports', async () => {
+  const closedReport = {
+    _id: reportId,
+    status: 'Dismissed',
+    save() { throw new Error('A closed report must not be saved.'); },
+    toObject() { return this; },
+  };
+  const service = createAdminReportQueryService({
+    Report: {
+      findById() {
+        return { session() { return this; }, async exec() { return closedReport; } };
+      },
+    },
+    AuditLog: { create() { throw new Error('A closed report must not be audited as changed.'); } },
+    withTransaction: async (callback) => callback({ id: 'session' }),
+  });
+
+  await assert.rejects(service.handleReport({
+    actorUserId: targetId,
+    reportId: 'invalid',
+    status: 'Resolved',
+    reason: 'Reason.',
+  }), AdministrationError);
+  await assert.rejects(service.handleReport({
+    actorUserId: targetId,
+    reportId,
+    status: 'Resolved',
+    reason: 'Reason.',
+  }), (error) => error instanceof AdministrationError && error.statusCode === 409);
+});
+
+test('dashboard statistics return aggregate user, approved tutor, and request counts', async () => {
+  const calls = [];
+  const model = (name, count) => ({
+    countDocuments(filter) {
+      calls.push({ name, filter });
+      return { async exec() { return count; } };
+    },
+  });
+  const service = createAdminReportQueryService({
+    Report: {},
+    statistics: {
+      countUsers: async () => model('users', 12).countDocuments({}).exec(),
+      countApprovedTutors: async () => model('tutors', 4).countDocuments({ approvalStatus: 'Approved' }).exec(),
+      countRequests: async () => model('requests', 9).countDocuments({}).exec(),
+    },
+  });
+
+  assert.deepEqual(await service.getStatistics(), {
+    totalUsers: 12,
+    approvedTutors: 4,
+    tutoringRequests: 9,
+  });
+  assert.deepEqual(calls, [
+    { name: 'users', filter: {} },
+    { name: 'tutors', filter: { approvalStatus: 'Approved' } },
+    { name: 'requests', filter: {} },
+  ]);
+});
+
 test('report listing route requires administrator authorization', async (context) => {
+  const calls = { list: 0, stats: 0, handle: 0 };
   const controller = createAdminReportController({
-    service: { async listReports() { return { items: [], total: 0, page: 1, limit: 25 }; } },
+    service: {
+      async listReports() {
+        calls.list += 1;
+        return { items: [], total: 0, page: 1, limit: 25 };
+      },
+      async getStatistics() {
+        calls.stats += 1;
+        return { totalUsers: 1, approvedTutors: 2, tutoringRequests: 3 };
+      },
+      async handleReport() {
+        calls.handle += 1;
+        return { id: reportId, status: 'Resolved' };
+      },
+    },
   });
   const app = express();
+  app.use(express.json());
   app.use('/api/v1/admin', createAdminReportRoutes({
     controller,
     authenticate: () => (request, response, next) => {
@@ -127,7 +279,22 @@ test('report listing route requires administrator authorization', async (context
   const url = `http://127.0.0.1:${server.address().port}/api/v1/admin/reports`;
   const denied = await fetch(url, { headers: { 'x-test-role': 'parent' } });
   const allowed = await fetch(url, { headers: { 'x-test-role': 'administrator' } });
+  const deniedStats = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/statistics`, {
+    headers: { 'x-test-role': 'parent' },
+  });
+  const allowedStats = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/admin/statistics`, {
+    headers: { 'x-test-role': 'administrator' },
+  });
+  const deniedDecision = await fetch(`${url}/${reportId}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-test-role': 'parent' },
+    body: JSON.stringify({ status: 'Resolved', reason: 'Reviewed.' }),
+  });
 
   assert.equal(denied.status, 403);
   assert.equal(allowed.status, 200);
+  assert.equal(deniedStats.status, 403);
+  assert.equal(allowedStats.status, 200);
+  assert.equal(deniedDecision.status, 403);
+  assert.deepEqual(calls, { list: 1, stats: 1, handle: 0 });
 });

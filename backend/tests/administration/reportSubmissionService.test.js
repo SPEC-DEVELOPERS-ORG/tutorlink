@@ -165,6 +165,19 @@ test('rejects a user reporting their own account before persistence', async () =
   assert.equal(calls.reportWrites.length, 0);
 });
 
+test('rejects an uppercase ObjectId for the reporter account before persistence', async () => {
+  const { service, calls } = setup();
+
+  await assert.rejects(service.createReport({
+    reporterUserId: targetId,
+    body: { ...request().body, targetId: targetId.toUpperCase() },
+  }), { code: 'REPORT_TARGET_FORBIDDEN', statusCode: 403 });
+  assert.equal(calls.transactionCalls, 1);
+  assert.equal(calls.rolledBack, 1);
+  assert.equal(calls.targetCalls.length, 0);
+  assert.equal(calls.reportWrites.length, 0);
+});
+
 test('rejects client-controlled report state before persistence', async () => {
   const { service, calls } = setup();
   for (const body of [

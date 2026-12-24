@@ -55,6 +55,9 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     ]);
     return profile && user ? { userId: String(user._id) } : null;
   }
+  async function countApprovedTutors() {
+    return TutorProfileModel.countDocuments({ approvalStatus: 'Approved' }).exec();
+  }
   const profileApiController = createTutorProfileApiController({ tutorProfileService: profileApiService, tutorSearchService });
   const profileApiRoutes = createTutorProfileApiRoutes({ controller: profileApiController, authenticate, authorizeRoles });
   return {
@@ -65,6 +68,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     profileApiService,
     tutorSearchService,
     getRequestEligibility,
+    countApprovedTutors,
     updateRatingSummary,
     profileApiController,
   };
