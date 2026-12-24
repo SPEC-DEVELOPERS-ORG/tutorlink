@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../../context/AuthContext';
-import { JIMMA_NEIGHBORHOODS } from '../../../config/constants';
+import { JIMMA_NEIGHBORHOODS, TUTOR_CATEGORIES } from '../../../config/constants';
 import { validateRegisterAcknowledgments, validateRegisterForm } from '../../../utils/validators';
 import { normalizePhoneInput } from '../../../utils/phone';
 import { tokens } from '../../../theme/tokens';
@@ -16,10 +16,7 @@ import { AppButton } from '../../../components/AppButton';
 const PARENT_ACKNOWLEDGMENTS = [
   { key: 'termsAccepted', label: 'I accept the Terms of Use.' },
   { key: 'privacyAccepted', label: 'I accept the Privacy Notice.' },
-  {
-    key: 'learnerDataConsent',
-    label: 'I consent to learner data processing and sharing limited data and the service address with an accepted tutor.',
-  },
+  { key: 'learnerDataConsent', label: 'I consent to learner data processing.' },
 ];
 
 const TUTOR_ACKNOWLEDGMENTS = [
@@ -29,18 +26,13 @@ const TUTOR_ACKNOWLEDGMENTS = [
   { key: 'ageConfirmed', label: 'I confirm I am at least 18 years old.' },
 ];
 
-const DOCUMENT_VERSIONS = {
-  termsVersion: '1.0',
-  privacyNoticeVersion: '1.0',
-  tutorCodeOfConductVersion: '1.0',
-};
-
 export function RegisterScreen({ navigation }) {
   const { register } = useAuth();
   const [role, setRole] = useState('parent');
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
+  const [category, setCategory] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acknowledgments, setAcknowledgments] = useState({});
@@ -53,24 +45,10 @@ export function RegisterScreen({ navigation }) {
 
   const toggleAcknowledgment = (key) => {
     setAcknowledgments((prev) => ({ ...prev, [key]: !prev[key] }));
-    setErrors((prev) => ({ ...prev, [key]: undefined }));
-  };
-
-  const resetForm = () => {
-    setRole('parent');
-    setFullName('');
-    setPhoneNumber('');
-    setNeighborhood('');
-    setPassword('');
-    setConfirmPassword('');
-    setAcknowledgments({});
-    setErrors({});
-    setSubmitError('');
-    setRegistered(false);
   };
 
   const handleRegister = async () => {
-    const formValidation = validateRegisterForm({ fullName, phoneNumber, password, confirmPassword });
+    const formValidation = validateRegisterForm({ fullName, phoneNumber, password, confirmPassword, role, category });
     const ackValidation = validateRegisterAcknowledgments(role, acknowledgments);
     setErrors({ ...formValidation, ...ackValidation });
     setSubmitError('');
@@ -78,19 +56,17 @@ export function RegisterScreen({ navigation }) {
 
     setLoading(true);
     try {
-      const acceptedAt = new Date().toISOString();
       await register({
         fullName: fullName.trim(),
         phoneNumber: normalizePhoneInput(phoneNumber),
         password,
         role,
         neighborhood: neighborhood || undefined,
-        ...DOCUMENT_VERSIONS,
-        acceptedAt,
+        category: role === 'tutor' ? category : undefined,
         acknowledgments: Object.fromEntries(
           Object.entries(acknowledgments).map(([key, accepted]) => [
             key,
-            accepted ? acceptedAt : null,
+            accepted ? new Date().toISOString() : null,
           ])
         ),
       });
@@ -118,7 +94,11 @@ export function RegisterScreen({ navigation }) {
           <AppButton
             title="Create Another Account"
             variant="ghost"
-            onPress={resetForm}
+            onPress={() => {
+              setFullName(''); setPhoneNumber(''); setNeighborhood(''); setCategory('');
+              setPassword(''); setConfirmPassword(''); setAcknowledgments({}); setErrors({});
+              setSubmitError(''); setRegistered(false);
+            }}
           />
         </View>
       </ScreenContainer>
@@ -144,18 +124,7 @@ export function RegisterScreen({ navigation }) {
           options={['Parent / Guardian', 'Tutor']}
           multi={false}
           selected={[role === 'tutor' ? 'Tutor' : 'Parent / Guardian']}
-          onChange={(vals) => {
-            setRole(vals[0] === 'Tutor' ? 'tutor' : 'parent');
-            setAcknowledgments({});
-            setErrors((prev) => ({
-              ...prev,
-              termsAccepted: undefined,
-              privacyAccepted: undefined,
-              learnerDataConsent: undefined,
-              conductAccepted: undefined,
-              ageConfirmed: undefined,
-            }));
-          }}
+          onChange={(vals) => { setRole(vals[0] === 'Tutor' ? 'tutor' : 'parent'); setErrors({}); setSubmitError(''); }}
         />
 
         <AppInput
@@ -163,11 +132,7 @@ export function RegisterScreen({ navigation }) {
           placeholder="e.g., Tolossa Bekele"
           value={fullName}
           error={errors.fullName}
-          onChangeText={(value) => {
-            setFullName(value);
-            setErrors((prev) => ({ ...prev, fullName: undefined }));
-            setSubmitError('');
-          }}
+          onChangeText={(value) => { setFullName(value); setErrors((current) => ({ ...current, fullName: undefined })); setSubmitError(''); }}
         />
 
         <AppInput
@@ -176,11 +141,7 @@ export function RegisterScreen({ navigation }) {
           keyboardType="phone-pad"
           value={phoneNumber}
           error={errors.phoneNumber}
-          onChangeText={(value) => {
-            setPhoneNumber(value);
-            setErrors((prev) => ({ ...prev, phoneNumber: undefined }));
-            setSubmitError('');
-          }}
+          onChangeText={(value) => { setPhoneNumber(value); setErrors((current) => ({ ...current, phoneNumber: undefined })); setSubmitError(''); }}
         />
 
         <AppSelect
@@ -188,11 +149,14 @@ export function RegisterScreen({ navigation }) {
           value={neighborhood}
           options={JIMMA_NEIGHBORHOODS}
           placeholder="Select neighborhood"
-          onChange={(value) => {
-            setNeighborhood(value);
-            setSubmitError('');
-          }}
+          onChange={setNeighborhood}
         />
+
+        {role === 'tutor' ? (
+          <AppSelect label="Tutor eligibility category" value={category} options={TUTOR_CATEGORIES}
+            onChange={(value) => { setCategory(value); setErrors((current) => ({ ...current, category: undefined })); setSubmitError(''); }}
+            error={errors.category} />
+        ) : null}
 
         <AppInput
           label="Password"
@@ -200,11 +164,7 @@ export function RegisterScreen({ navigation }) {
           isPassword
           value={password}
           error={errors.password}
-          onChangeText={(value) => {
-            setPassword(value);
-            setErrors((prev) => ({ ...prev, password: undefined, confirmPassword: undefined }));
-            setSubmitError('');
-          }}
+          onChangeText={(value) => { setPassword(value); setErrors((current) => ({ ...current, password: undefined })); setSubmitError(''); }}
         />
 
         <AppInput
@@ -213,11 +173,7 @@ export function RegisterScreen({ navigation }) {
           isPassword
           value={confirmPassword}
           error={errors.confirmPassword}
-          onChangeText={(value) => {
-            setConfirmPassword(value);
-            setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
-            setSubmitError('');
-          }}
+          onChangeText={(value) => { setConfirmPassword(value); setErrors((current) => ({ ...current, confirmPassword: undefined })); setSubmitError(''); }}
         />
 
         <View style={styles.ackSection}>
@@ -227,7 +183,7 @@ export function RegisterScreen({ navigation }) {
               key={item.key}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: Boolean(acknowledgments[item.key]) }}
-              onPress={() => toggleAcknowledgment(item.key)}
+              onPress={() => { toggleAcknowledgment(item.key); setErrors((current) => ({ ...current, [item.key]: undefined })); setSubmitError(''); }}
               style={[styles.ackRow, acknowledgments[item.key] && styles.ackRowActive]}
             >
               <Text style={[styles.ackCheckbox, acknowledgments[item.key] && styles.ackCheckboxChecked]}>

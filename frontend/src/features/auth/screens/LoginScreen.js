@@ -11,7 +11,7 @@ import { AppButton } from '../../../components/AppButton';
 import { Card } from '../../../components/Card';
 
 export function LoginScreen({ navigation }) {
-  const { login } = useAuth();
+  const { login, sessionNotice, canRetryLogout, canRetryLocalCleanup, retryServerLogout, retryLocalCleanup } = useAuth();
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
@@ -44,6 +44,13 @@ export function LoginScreen({ navigation }) {
       </View>
 
       <Card>
+        {sessionNotice ? (
+          <View style={styles.errorBox} accessibilityRole="alert">
+            <Text style={styles.errorText}>{sessionNotice}</Text>
+            {canRetryLogout ? <AppButton title="Retry server sign out" variant="secondary" onPress={() => void retryServerLogout()} /> : null}
+            {canRetryLocalCleanup ? <AppButton title="Retry secure cleanup" variant="secondary" onPress={() => void retryLocalCleanup()} /> : null}
+          </View>
+        ) : null}
         {submitError ? (
           <View style={styles.errorBox} accessibilityRole="alert">
             <Text style={styles.errorText}>{submitError}</Text>
@@ -56,11 +63,7 @@ export function LoginScreen({ navigation }) {
           keyboardType="phone-pad"
           value={phoneNumber}
           error={errors.phoneNumber}
-          onChangeText={(value) => {
-            setPhoneNumber(value);
-            setErrors((prev) => ({ ...prev, phoneNumber: undefined }));
-            setSubmitError('');
-          }}
+          onChangeText={(value) => { setPhoneNumber(value); setErrors((current) => ({ ...current, phoneNumber: undefined })); setSubmitError(''); }}
         />
 
         <AppInput
@@ -69,11 +72,7 @@ export function LoginScreen({ navigation }) {
           isPassword
           value={password}
           error={errors.password}
-          onChangeText={(value) => {
-            setPassword(value);
-            setErrors((prev) => ({ ...prev, password: undefined }));
-            setSubmitError('');
-          }}
+          onChangeText={(value) => { setPassword(value); setErrors((current) => ({ ...current, password: undefined })); setSubmitError(''); }}
         />
 
         <AppButton title="Sign In" loading={loading} onPress={() => void handleLogin()} />

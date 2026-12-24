@@ -8,6 +8,7 @@ import createAdministrationModule from "./modules/administration/index.js";
 import createReviewsModule from "./modules/reviews/index.js";
 import createNotificationModule from "./modules/notifications/index.js";
 import createTutoringRequestModule from "./modules/tutoring-requests/index.js";
+import createReviewModule from "./modules/reviews/index.js";
 
 import {
   connectDatabase,
@@ -66,6 +67,12 @@ const tutoringRequestModule = createTutoringRequestModule({
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   requestNotifications: notificationModule.requestNotifications,
 });
+const reviewModule = createReviewModule({
+  authenticate: authModule.authenticate,
+  authorizeRoles: authModule.authorizeRoles,
+  updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
+  transactionRunner: withDatabaseTransaction,
+});
 const app = createApp({
   isDatabaseConnected,
   readinessState,
@@ -78,6 +85,8 @@ const app = createApp({
   tutorVerificationRoutes: tutorVerificationModule.routes,
   tutorVerificationAdminRoutes: tutorVerificationModule.adminRoutes,
   tutoringRequestRoutes: tutoringRequestModule.routes,
+  reviewRoutes: reviewModule.submit,
+  tutorReviewRoutes: reviewModule.tutor,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,

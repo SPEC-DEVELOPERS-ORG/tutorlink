@@ -34,6 +34,20 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
   const revisionRoutes = createTutorRoutes({ controller, authenticate, authorizeRoles });
   const profileApiService = createTutorProfileApiService({ TutorProfile: TutorProfileModel });
   const tutorSearchService = createTutorSearchService({ TutorProfile: TutorProfileModel });
+  async function updateRatingSummary(tutorId, { ratingAvg, ratingCount, session } = {}) {
+    const update = {
+      ratingAvg,
+      ratingCount,
+      'publishedProfile.ratingAvg': ratingAvg,
+      'publishedProfile.ratingCount': ratingCount,
+    };
+    await TutorProfileModel.updateOne(
+      { userId: tutorId },
+      { $set: update },
+      session ? { session } : {},
+    ).exec();
+    return { ratingAvg, ratingCount };
+  }
   async function getRequestEligibility(userId) {
     const [profile, user] = await Promise.all([
       TutorProfileModel.findOne({ userId, approvalStatus: 'Approved' }).select('_id').lean().exec(),
@@ -51,6 +65,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     profileApiService,
     tutorSearchService,
     getRequestEligibility,
+    updateRatingSummary,
     profileApiController,
   };
 }

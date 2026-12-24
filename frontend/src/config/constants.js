@@ -34,6 +34,12 @@ export const GRADE_LEVELS = [
 
 export const LANGUAGES = ['Afaan Oromoo', 'Amharic', 'English'];
 
+export const TUTOR_CATEGORIES = [
+  { value: 'CurrentUniversityStudent', label: 'Current university student' },
+  { value: 'UniversityGraduate', label: 'University graduate' },
+  { value: 'QualifiedTeacher', label: 'Qualified teacher' },
+];
+
 export const SCHEDULES = [
   'Weekday Mornings',
   'Weekday Afternoons',
