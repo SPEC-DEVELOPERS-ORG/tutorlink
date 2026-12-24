@@ -43,6 +43,7 @@ async function readJson(response) {
 async function attemptRequest(path, options, accessToken, csrfToken, rawResponse = false) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+  let responseBodyPending = false;
   try {
     const response = await fetch(`${ENV.API_BASE_URL}${path}`, {
       ...options,
@@ -57,9 +58,18 @@ async function attemptRequest(path, options, accessToken, csrfToken, rawResponse
       },
       signal: controller.signal,
     });
-    return { response, body: rawResponse && response.ok ? null : await readJson(response) };
+    if (rawResponse && response.ok) {
+      const readBlob = response.blob.bind(response);
+      Object.defineProperty(response, 'blob', {
+        configurable: true,
+        value: () => readBlob().finally(() => clearTimeout(timeout)),
+      });
+      responseBodyPending = true;
+      return { response, body: null };
+    }
+    return { response, body: await readJson(response) };
   } finally {
-    clearTimeout(timeout);
+    if (!responseBodyPending) clearTimeout(timeout);
   }
 }
 

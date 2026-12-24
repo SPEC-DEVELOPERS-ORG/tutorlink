@@ -26,6 +26,8 @@ export default function SupportingDocumentsPage() {
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState(null);
   const documentRequestId = useRef(0);
+  const previewDialogRef = useRef(null);
+  const previewTriggerRef = useRef(null);
 
   const loadTutors = useCallback(async () => {
     setLoading(true);
@@ -77,11 +79,36 @@ export default function SupportingDocumentsPage() {
     if (preview?.url) URL.revokeObjectURL(preview.url);
   }, [preview]);
 
+  useEffect(() => {
+    if (!preview) return undefined;
+    const dialog = previewDialogRef.current;
+    const trigger = previewTriggerRef.current;
+    dialog?.focus();
+    function handleKeyDown(event) {
+      if (event.key !== 'Tab' || !dialog) return;
+      const focusable = [...dialog.querySelectorAll('button:not([disabled]), iframe, a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      if (!focusable.length) { event.preventDefault(); dialog.focus(); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [preview]);
+
   async function openDocument(document) {
     const id = documentId(document);
     if (!selectedId || !id) return;
     const tutorId = selectedId;
     const requestId = ++documentRequestId.current;
+    previewTriggerRef.current = globalThis.document.activeElement;
     setError('');
     try {
       const response = await apiRequest(`/admin/tutors/${encodeURIComponent(tutorId)}/documents/${encodeURIComponent(id)}/content`, {
@@ -178,7 +205,7 @@ export default function SupportingDocumentsPage() {
       ) : null}
       {preview ? (
         <div className="admin-modal-backdrop">
-          <section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="document-preview-title" style={{ width: 'min(900px, 100%)', height: 'min(85vh, 900px)' }}>
+          <section ref={previewDialogRef} className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="document-preview-title" tabIndex={-1} style={{ width: 'min(900px, 100%)', height: 'min(85vh, 900px)' }}>
             <h2 id="document-preview-title">Submitted document</h2>
             <iframe title="Protected submitted document" src={preview.url} style={{ width: '100%', height: '100%', minHeight: '320px', border: '1px solid var(--color-border)' }} />
             <div className="admin-modal-actions"><Button variant="secondary" onClick={() => { URL.revokeObjectURL(preview.url); setPreview(null); }}>Close document</Button></div>

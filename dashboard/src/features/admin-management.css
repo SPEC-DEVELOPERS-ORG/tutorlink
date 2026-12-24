@@ -41,7 +41,7 @@
 .admin-modal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .management-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .management-detail { display: grid; gap: var(--space-1); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-3); overflow-wrap: anywhere; }
-.management-detail span { color: var(--color-text-muted); font-size: var(--text-xs); }
+.management-detail > span { color: var(--color-text-muted); font-size: var(--text-xs); }
 .management-detail strong { color: var(--color-text-primary); font-size: var(--text-sm); }
 .management-note { border: 1px solid var(--color-info-border); border-radius: var(--radius-md); background: var(--color-info-bg); color: var(--color-info); padding: var(--space-3); font-size: var(--text-sm); line-height: 1.5; }
 .management-warning { border-color: var(--color-warning-border); background: var(--color-warning-bg); color: var(--color-warning); }

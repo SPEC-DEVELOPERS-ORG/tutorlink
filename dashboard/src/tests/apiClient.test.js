@@ -221,4 +221,27 @@ describe('dashboard API client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer renewed-access-token');
   });
+
+  test('keeps the raw-response timeout active until the blob body is consumed', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveBlob;
+      const blobPromise = new Promise((resolve) => { resolveBlob = resolve; });
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        blob: () => blobPromise,
+        headers: new Headers({ 'content-type': 'application/pdf' }),
+      })));
+
+      const response = await apiRequest('/admin/tutors/tutor-1/documents/doc-1/content', { rawResponse: true });
+      expect(vi.getTimerCount()).toBe(1);
+      const read = response.blob();
+      resolveBlob(new Blob(['document']));
+      await expect(read).resolves.toBeInstanceOf(Blob);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

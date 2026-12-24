@@ -43,7 +43,12 @@ const submission = {
   revision: {
     revisionType: 'InitialSubmission',
     submittedAt: '2026-01-01T00:00:00.000Z',
-    proposedProfile: { category: 'School', education: 'Bachelor', subjects: ['Math'] },
+    proposedProfile: {
+      category: 'School', education: 'Bachelor', subjects: ['Math'],
+      rates: { amount: 500, currency: 'ETB', unit: 'hour' },
+      availability: [{ dayOfWeek: 'Monday', startTime: '09:00', endTime: '11:00' }],
+      gender: 'Female',
+    },
   },
   submissionEventId: 'event-1',
 };
@@ -76,6 +81,9 @@ describe('R6 administrator management screens', () => {
   test('records profile decisions with the submission event ID', async () => {
     render(<MemoryRouter><TutorProfilesPage /></MemoryRouter>);
     expect(await screen.findByText(/Tutor profile #/)).toBeInTheDocument();
+    expect(screen.getByText(/amount: 500, currency: ETB, unit: hour/)).toBeInTheDocument();
+    expect(screen.getByText('Monday 09:00–11:00')).toBeInTheDocument();
+    expect(screen.getByText('Female')).toBeInTheDocument();
     expect(screen.getByText('Pending')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Approve profile' }));
     const approvalButtons = screen.getAllByRole('button', { name: 'Approve profile' });

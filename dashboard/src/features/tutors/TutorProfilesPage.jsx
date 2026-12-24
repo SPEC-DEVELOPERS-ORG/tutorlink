@@ -110,6 +110,9 @@ export default function TutorProfilesPage() {
               <div className="management-detail"><span>Grade levels</span><strong>{displayValue(proposed.gradeLevels)}</strong></div>
               <div className="management-detail"><span>Languages</span><strong>{displayValue(proposed.languages)}</strong></div>
               <div className="management-detail"><span>Service areas</span><strong>{displayValue(proposed.serviceAreas)}</strong></div>
+              <div className="management-detail"><span>Rates</span><strong>{proposed.rates ? Object.entries(proposed.rates).map(([key, value]) => `${key.replaceAll('_', ' ')}: ${value}`).join(', ') : '—'}</strong></div>
+              <div className="management-detail"><span>Availability</span><strong>{Array.isArray(proposed.availability) && proposed.availability.length ? proposed.availability.map((slot) => `${slot.dayOfWeek || 'Day unavailable'} ${slot.startTime || ''}${slot.startTime || slot.endTime ? '–' : ''}${slot.endTime || ''}`).join(', ') : '—'}</strong></div>
+              <div className="management-detail"><span>Gender</span><strong>{displayValue(proposed.gender)}</strong></div>
               <div className="management-detail"><span>Profile approval</span><strong><StatusBadge status={profile.approvalStatus} /></strong></div>
               <div className="management-detail"><span>Credential status</span><strong><StatusBadge status={profile.credentialStatus} /></strong></div>
             </div>
