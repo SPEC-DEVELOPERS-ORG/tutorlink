@@ -1,9 +1,10 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { tokens } from '../theme/tokens';
 
 export function StarRating({
   value = 0,
+  count,
   max = 5,
   size = 20,
   onChange,
@@ -14,6 +15,7 @@ export function StarRating({
   const interactive = typeof onChange === 'function' && !disabled;
   const numericValue = Number.isFinite(Number(value)) ? Number(value) : 0;
   const clampedValue = Math.max(0, Math.min(max, numericValue));
+  const numericCount = Number(count);
   const stars = Array.from({ length: max }, (_, index) => index + 1);
 
   return (
@@ -21,7 +23,9 @@ export function StarRating({
       style={[styles.row, style]}
       accessibilityRole={interactive ? 'radiogroup' : 'text'}
       accessibilityLabel={
-        accessibilityLabel || `Rated ${clampedValue} out of ${max} stars`
+        accessibilityLabel || (count === undefined
+          ? `Rated ${clampedValue} out of ${max} stars`
+          : numericCount > 0 ? `${clampedValue.toFixed(1)} (${numericCount})` : 'New')
       }
     >
       {stars.map((star) => {
@@ -51,6 +55,9 @@ export function StarRating({
           </Pressable>
         );
       })}
+      {count !== undefined ? (
+        <Text style={styles.ratingText}>{numericCount > 0 ? `${clampedValue.toFixed(1)} (${numericCount})` : 'New'}</Text>
+      ) : null}
     </View>
   );
 }
@@ -67,4 +74,7 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.7,
   },
+  ratingText: { color: tokens.colors.textSecondary, fontWeight: '600', marginLeft: tokens.spacing.xs },
 });
+
+export default StarRating;
