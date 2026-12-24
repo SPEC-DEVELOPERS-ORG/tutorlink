@@ -13,6 +13,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from '../services/notificationsApi';
+import { getNotificationEventLabel } from '../utils/notificationLabels';
 
 /**
  * Displays in-app notifications.
@@ -56,7 +57,10 @@ export function NotificationsScreen({ navigation }) {
       }
     }
     if (item.relatedResourceType === 'tutoringRequest' && item.relatedResourceId) {
-      navigation?.navigate('RequestDetail', { requestId: item.relatedResourceId });
+      const routeNames = navigation?.getState?.()?.routeNames;
+      if (!Array.isArray(routeNames) || routeNames.includes('RequestDetail')) {
+        navigation?.navigate?.('RequestDetail', { requestId: item.relatedResourceId });
+      }
     }
   };
 
@@ -110,7 +114,7 @@ export function NotificationsScreen({ navigation }) {
       ) : (
         <View style={styles.list}>
           {items.map((item) => {
-            const eventTitle = t(`notifications.eventLabels.${item.eventType}`);
+            const eventTitle = getNotificationEventLabel(item.eventType);
             return (
               <Pressable
                 key={item.id}
@@ -120,11 +124,7 @@ export function NotificationsScreen({ navigation }) {
               >
                 <Card style={!item.isRead && styles.unreadCard}>
                   <View style={styles.itemTop}>
-                    <Text style={styles.itemTitle}>
-                      {eventTitle !== `notifications.eventLabels.${item.eventType}`
-                        ? eventTitle
-                        : item.eventType}
-                    </Text>
+                    <Text style={styles.itemTitle}>{eventTitle}</Text>
                     {!item.isRead ? <View style={styles.dot} /> : null}
                   </View>
                   <Text style={styles.message}>{item.message}</Text>

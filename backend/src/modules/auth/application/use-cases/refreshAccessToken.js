@@ -41,6 +41,9 @@ export default function createRefreshAccessToken({
     }
 
     let user = await userRepository.findById(session.userId);
+    if (user?.status === 'suspended' && userRepository.reactivateExpiredSuspension) {
+      user = await userRepository.reactivateExpiredSuspension(user.id, clock()) ?? user;
+    }
     if (
       user &&
       (session.credentialVersion ?? 0) !== (user.credentialVersion ?? 0)
@@ -53,6 +56,9 @@ export default function createRefreshAccessToken({
         });
       }
       user = await userRepository.findById(session.userId);
+      if (user?.status === 'suspended' && userRepository.reactivateExpiredSuspension) {
+        user = await userRepository.reactivateExpiredSuspension(user.id, clock()) ?? user;
+      }
     }
 
     if (!user || user.status !== 'active') {

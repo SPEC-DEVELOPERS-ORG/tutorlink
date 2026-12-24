@@ -202,7 +202,7 @@ Implement the core business logic for tutoring requests and arrangements.
 - Invalid status transitions are rejected.
 - Only authorized parties can perform permitted actions.
 - Request and arrangement status is persisted correctly.
-- Relevant events can trigger notifications.
+- Relevant request lifecycle events, including parent withdrawal of a Pending request, can trigger notifications.
 
 **Status:** Not started  
 **Evidence:** Task link, PR, commit, tests, or documentation.
