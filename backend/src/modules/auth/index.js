@@ -9,6 +9,7 @@ import createLogoutUser from './application/use-cases/logoutUser.js';
 import createRefreshAccessToken from './application/use-cases/refreshAccessToken.js';
 import createRegisterUser from './application/use-cases/registerUser.js';
 import createRevokeUserSessions from './application/use-cases/revokeUserSessions.js';
+import createManageAdministrativeAccounts from './application/use-cases/manageAdministrativeAccounts.js';
 import { parseDurationMilliseconds } from './domain/duration.js';
 import MongoAuthenticationSessionRepository from './infrastructure/repositories/MongoAuthenticationSessionRepository.js';
 import MongoAuthUserRepository from './infrastructure/repositories/MongoAuthUserRepository.js';
@@ -192,6 +193,10 @@ export default function createAuthModule({
     withTransaction: transactionRunner,
   });
   const revokeUserSessions = createRevokeUserSessions({ sessionRepository });
+  const administrativeAccounts = createManageAdministrativeAccounts({
+    userRepository,
+    revokeUserSessions,
+  });
   const authenticate = createAuthenticate({
     accessTokens,
     userRepository,
@@ -234,6 +239,7 @@ export default function createAuthModule({
     }),
     revokeUserSessions,
     getRequestContactDetails,
+    administrativeAccounts,
     authenticate,
     authorizeRoles,
     requireResourceOwner,

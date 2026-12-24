@@ -6,11 +6,11 @@ import { apiRequest } from '../../../services/apiClient';
  * { requestId, tutorId, rating (int 1-5), comment?, moderationStatus: 'Visible' | 'Hidden' }.
  */
 export async function submitReview({ requestId, rating, comment }) {
-  const body = { rating };
+  const body = { requestId, rating };
   if (typeof comment === 'string' && comment.trim()) {
     body.comment = comment.trim();
   }
-  return apiRequest(`/requests/${encodeURIComponent(requestId)}/review`, {
+  return apiRequest('/reviews', {
     method: 'POST',
     body,
   });

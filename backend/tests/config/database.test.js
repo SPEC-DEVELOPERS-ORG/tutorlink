@@ -8,6 +8,7 @@ import VerificationDocument from "../../src/modules/tutor-verification/infrastru
 import StorageCleanupJob from "../../src/modules/tutor-verification/infrastructure/models/StorageCleanupJob.js";
 import Notification from "../../src/modules/notifications/infrastructure/models/Notification.js";
 import TutoringRequest from "../../src/modules/tutoring-requests/infrastructure/models/TutoringRequest.js";
+import Review from "../../src/modules/reviews/infrastructure/models/Review.js";
 
 test("database connection uses the configured server selection timeout", async () => {
   const originalMongoUri = process.env.MONGODB_URI;
@@ -26,6 +27,7 @@ test("database connection uses the configured server selection timeout", async (
   const originalCleanupCreateIndexes = StorageCleanupJob.createIndexes;
   const originalNotificationCreateIndexes = Notification.createIndexes;
   const originalRequestCreateIndexes = TutoringRequest.createIndexes;
+  const originalReviewCreateIndexes = Review.createIndexes;
   const fakeMongoUri = "mongodb://127.0.0.1:27017/tutorlink-test";
   const configuredTimeout = 12345;
   let connectionArguments;
@@ -60,6 +62,9 @@ test("database connection uses the configured server selection timeout", async (
   TutoringRequest.createIndexes = async () => {
     createdIndexes.push("TutoringRequest");
   };
+  Review.createIndexes = async () => {
+    createdIndexes.push("Review");
+  };
 
   try {
     const { connectDatabase } = await import(
@@ -76,6 +81,7 @@ test("database connection uses the configured server selection timeout", async (
     StorageCleanupJob.createIndexes = originalCleanupCreateIndexes;
     Notification.createIndexes = originalNotificationCreateIndexes;
     TutoringRequest.createIndexes = originalRequestCreateIndexes;
+    Review.createIndexes = originalReviewCreateIndexes;
 
     if (originalMongoUri === undefined) {
       delete process.env.MONGODB_URI;
@@ -121,6 +127,7 @@ test("database connection uses the configured server selection timeout", async (
     "StorageCleanupJob",
     "Notification",
     "TutoringRequest",
+    "Review",
   ]);
 });
 
@@ -141,6 +148,7 @@ test("database connection does not complete until profile indexes are ensured", 
   const originalCleanupCreateIndexes = StorageCleanupJob.createIndexes;
   const originalNotificationCreateIndexes = Notification.createIndexes;
   const originalRequestCreateIndexes = TutoringRequest.createIndexes;
+  const originalReviewCreateIndexes = Review.createIndexes;
   let releaseParentIndexes;
   let releaseTutorIndexes;
   let releaseRevisionIndexes;
@@ -148,6 +156,7 @@ test("database connection does not complete until profile indexes are ensured", 
   let releaseCleanupIndexes;
   let releaseNotificationIndexes;
   let releaseRequestIndexes;
+  let releaseReviewIndexes;
 
   process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/tutorlink-test";
   process.env.SERVER_SELECTION_TIMEOUT_MS = "12345";
@@ -176,6 +185,9 @@ test("database connection does not complete until profile indexes are ensured", 
   TutoringRequest.createIndexes = () => new Promise((resolve) => {
     releaseRequestIndexes = resolve;
   });
+  Review.createIndexes = () => new Promise((resolve) => {
+    releaseReviewIndexes = resolve;
+  });
 
   let connectionSettled = false;
   try {
@@ -196,6 +208,7 @@ test("database connection does not complete until profile indexes are ensured", 
     releaseCleanupIndexes();
     releaseNotificationIndexes();
     releaseRequestIndexes();
+    releaseReviewIndexes();
     await connection;
     assert.equal(connectionSettled, true);
   } finally {
@@ -207,6 +220,7 @@ test("database connection does not complete until profile indexes are ensured", 
     StorageCleanupJob.createIndexes = originalCleanupCreateIndexes;
     Notification.createIndexes = originalNotificationCreateIndexes;
     TutoringRequest.createIndexes = originalRequestCreateIndexes;
+    Review.createIndexes = originalReviewCreateIndexes;
 
     if (originalMongoUri === undefined) {
       delete process.env.MONGODB_URI;
@@ -241,7 +255,7 @@ test("database connection does not complete until profile indexes are ensured", 
   }
 });
 
-test("database connection rejects startup when request or notification index creation fails", async () => {
+test("database connection rejects startup when request, review, or notification indexes fail", async () => {
   const originalMongoUri = process.env.MONGODB_URI;
   const originalServerSelectionTimeout = process.env.SERVER_SELECTION_TIMEOUT_MS;
   const originalHttpDrainTimeout = process.env.HTTP_DRAIN_TIMEOUT_MS;
@@ -256,6 +270,7 @@ test("database connection rejects startup when request or notification index cre
     StorageCleanupJob,
     Notification,
     TutoringRequest,
+    Review,
   ];
   const originalCreateIndexes = models.map((model) => model.createIndexes);
   const originalConsoleError = console.error;
@@ -271,6 +286,7 @@ test("database connection rejects startup when request or notification index cre
     for (const [model, modelName] of [
       [Notification, "notification"],
       [TutoringRequest, "request"],
+      [Review, "review"],
     ]) {
       for (const candidate of models) candidate.createIndexes = async () => {};
       model.createIndexes = async () => {

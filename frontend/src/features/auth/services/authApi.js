@@ -1,15 +1,6 @@
 import { apiRequest } from '../../../services/apiClient';
 
 export const authApi = {
-  refresh(refreshToken) {
-    return apiRequest('/auth/refresh', {
-      method: 'POST',
-      body: { refreshToken },
-      skipAuth: true,
-      skipUnauthorizedRedirect: true,
-      headers: { 'x-client-type': 'mobile' },
-    });
-  },
   login(payload) {
     return apiRequest('/auth/login', {
       method: 'POST',
@@ -19,10 +10,10 @@ export const authApi = {
       headers: { 'x-client-type': 'mobile' },
     });
   },
-  register(payload) {
+  register({ fullName, phoneNumber, password, role }) {
     return apiRequest('/auth/register', {
       method: 'POST',
-      body: payload,
+      body: { fullName, phoneNumber, password, role },
       skipAuth: true,
       skipUnauthorizedRedirect: true,
       headers: { 'x-client-type': 'mobile' },
@@ -31,7 +22,16 @@ export const authApi = {
   logout(refreshToken) {
     return apiRequest('/auth/logout', {
       method: 'POST',
-      body: refreshToken ? { refreshToken } : undefined,
+      body: { refreshToken },
+      skipAuth: true,
+      skipUnauthorizedRedirect: true,
+      headers: { 'x-client-type': 'mobile' },
+    });
+  },
+  refresh(refreshToken) {
+    return apiRequest('/auth/refresh', {
+      method: 'POST',
+      body: { refreshToken },
       skipAuth: true,
       skipUnauthorizedRedirect: true,
       headers: { 'x-client-type': 'mobile' },

@@ -14,9 +14,49 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler = null;
+let refreshRequest = null;
+let refreshRequestGeneration = null;
 
 export function setMobileUnauthorizedHandler(handler) {
   unauthorizedHandler = handler;
+}
+
+async function renewMobileAccessToken(generation) {
+  if (!refreshRequest || refreshRequestGeneration !== generation) {
+    refreshRequestGeneration = generation;
+    refreshRequest = (async () => {
+      const refreshToken = await authStorage.getRefreshToken();
+      if (!refreshToken) throw new ApiError({ status: 401, code: 'INVALID_REFRESH_TOKEN', message: 'Sign in again to continue.' });
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+      let response;
+      let payload;
+      try {
+        response = await fetch(buildUrl('/auth/refresh'), {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-client-type': 'mobile' },
+          body: JSON.stringify({ refreshToken }),
+        });
+        payload = await response.json().catch(() => null);
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!response.ok) throw new ApiError({ status: response.status, code: payload?.code || 'INVALID_REFRESH_TOKEN', message: payload?.message || 'Your session has expired.' });
+      const result = payload?.data ?? payload;
+      if (!result?.accessToken) throw new ApiError({ status: 502, code: 'INVALID_REFRESH_RESPONSE', message: 'Could not restore your session.' });
+      if (!authStorage.isSessionGeneration(generation)) throw new ApiError({ status: 0, code: 'SESSION_CHANGED', message: 'Your session changed. Please retry.' });
+      await authStorage.setAccessToken(result.accessToken);
+      if (result.refreshToken) await authStorage.setRefreshToken(result.refreshToken);
+      return result.accessToken;
+    })().finally(() => {
+      if (refreshRequestGeneration === generation) {
+        refreshRequest = null;
+        refreshRequestGeneration = null;
+      }
+    });
+  }
+  return refreshRequest;
 }
 
 function buildUrl(path, query) {
@@ -33,109 +73,67 @@ function buildUrl(path, query) {
 }
 
 export async function apiRequest(path, options = {}) {
-  const { query, body, headers, skipAuth, skipUnauthorizedRedirect, ...rest } = options;
+  const { query, body, headers, skipAuth, skipUnauthorizedRedirect, sessionAccessToken, sessionGeneration, ...rest } = options;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
 
   try {
-    const capturedGeneration = authStorage.getSessionGeneration();
-    const originalToken = skipAuth ? null : await authStorage.getAccessToken();
-    let token = originalToken;
-    let response = await fetch(buildUrl(path, query), {
+    const requestGeneration = sessionGeneration ?? authStorage.getSessionGeneration();
+    if (!authStorage.isSessionGeneration(requestGeneration)) {
+      throw new ApiError({ status: 0, code: 'SESSION_CHANGED', message: 'Your session changed. Please retry.' });
+    }
+    const token = skipAuth ? null : (sessionAccessToken ?? await authStorage.getAccessToken());
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+    const response = await fetch(buildUrl(path, query), {
       ...rest,
       signal: controller.signal,
       headers: {
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined && !multipart ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        'x-client-type': 'mobile',
         Accept: 'application/json',
+        'x-client-type': 'mobile',
         ...headers,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (multipart ? body : JSON.stringify(body)) : undefined,
     });
 
-    let contentType = response.headers.get('content-type') || '';
-    let payload = contentType.includes('application/json')
+    const contentType = response.headers.get('content-type') || '';
+    const payload = contentType.includes('application/json')
       ? await response.json().catch(() => null)
       : null;
 
-    if (
-      response.status === 401 &&
-      !skipAuth &&
-      !skipUnauthorizedRedirect &&
-      unauthorizedHandler
-    ) {
-      const refreshToken = await authStorage.getRefreshToken();
-      if (refreshToken) {
-        try {
-          const refreshResponse = await fetch(buildUrl('/auth/refresh'), {
-            method: 'POST',
-            signal: controller.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              'x-client-type': 'mobile',
-              Accept: 'application/json',
-            },
-            body: JSON.stringify({ refreshToken }),
-          });
-          const refreshContentType = refreshResponse.headers.get('content-type') || '';
-          const refreshPayload = refreshContentType.includes('application/json')
-            ? await refreshResponse.json().catch(() => null)
-            : null;
-
-          if (refreshResponse.ok) {
-            const session = refreshPayload?.data ?? refreshPayload;
-            if (session?.accessToken) {
-              if (authStorage.isSessionGeneration(capturedGeneration)) {
-                await authStorage.setAccessToken(session.accessToken);
-                if (session.refreshToken) {
-                  await authStorage.setRefreshToken(session.refreshToken);
-                }
-                token = session.accessToken;
-              } else {
-                throw new ApiError({
-                  status: 401,
-                  code: 'SESSION_CHANGED',
-                  message: 'The session changed during this request.',
-                });
-              }
-              response = await fetch(buildUrl(path, query), {
-                ...rest,
-                signal: controller.signal,
-                headers: {
-                  ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-                  Authorization: `Bearer ${token}`,
-                  'x-client-type': 'mobile',
-                  Accept: 'application/json',
-                  ...headers,
-                },
-                body: body !== undefined ? JSON.stringify(body) : undefined,
-              });
-              contentType = response.headers.get('content-type') || '';
-              payload = contentType.includes('application/json')
-                ? await response.json().catch(() => null)
-                : null;
-            }
-          } else if (refreshResponse.status === 401 || refreshResponse.status === 403) {
-            if (authStorage.isSessionGeneration(capturedGeneration)) {
-              await authStorage.clearSession();
-              unauthorizedHandler(token);
-            }
-          }
-        } catch (refreshError) {
-          throw refreshError;
-        }
-      } else {
-        if (authStorage.isSessionGeneration(capturedGeneration)) {
-          await authStorage.clearSession();
-          unauthorizedHandler(originalToken);
+    if (!response.ok) {
+      if (response.status === 403 && payload?.code === 'PASSWORD_CHANGE_REQUIRED' && token) {
+        if (authStorage.isSessionGeneration(requestGeneration)) {
+          unauthorizedHandler?.(payload.code, requestGeneration);
         }
       }
-    }
-
-    if (!response.ok) {
+      if (
+        response.status === 401 && payload?.code === 'AUTHENTICATION_REQUIRED' && token &&
+        !skipAuth && !rest.skipSessionRefresh
+      ) {
+        try {
+          const activeToken = await authStorage.getAccessToken();
+          const renewedToken = activeToken && activeToken !== token
+            ? activeToken
+            : await renewMobileAccessToken(requestGeneration);
+          return await apiRequest(path, {
+            ...options,
+            sessionAccessToken: renewedToken,
+            sessionGeneration: requestGeneration,
+            skipSessionRefresh: true,
+          });
+        } catch (refreshError) {
+          if (refreshError.status === 401 || refreshError.status === 403) {
+            const stillCurrent = authStorage.isSessionGeneration(requestGeneration);
+            if (stillCurrent && !skipUnauthorizedRedirect && unauthorizedHandler) unauthorizedHandler(undefined, requestGeneration);
+            else if (stillCurrent) await authStorage.clearSession();
+          }
+          throw refreshError;
+        }
+      }
       if (response.status === 401 && !skipUnauthorizedRedirect && unauthorizedHandler) {
-        unauthorizedHandler(token || originalToken);
+        if (authStorage.isSessionGeneration(requestGeneration)) unauthorizedHandler(undefined, requestGeneration);
       }
 
       const message =

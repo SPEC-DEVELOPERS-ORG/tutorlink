@@ -6,7 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ADMIN_ROUTES } from '../../config/constants';
 
 export default function Topbar({ onMenu }) {
-  const { administrator, logout } = useAuth();
+  const { administrator, logout, clearSession } = useAuth();
   const navigate = useNavigate();
   const [logoutError, setLogoutError] = React.useState('');
 
@@ -22,11 +22,22 @@ export default function Topbar({ onMenu }) {
     navigate(ADMIN_ROUTES.LOGIN, { replace: true });
   }
 
+  function handleLocalLogout() {
+    clearSession();
+    navigate(ADMIN_ROUTES.LOGIN, {
+      replace: true,
+      state: { logoutUnconfirmed: true },
+    });
+  }
+
   return (
     <header className="topbar">
       {logoutError ? (
         <div className="topbar-logout-error" role="alert">
           {logoutError}
+          <button type="button" onClick={handleLocalLogout}>
+            Sign out locally
+          </button>
         </div>
       ) : null}
       <button

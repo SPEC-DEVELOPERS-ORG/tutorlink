@@ -269,6 +269,40 @@ test('login refuses suspended and deactivated accounts after credential verifica
   );
 });
 
+test('login reactivates an elapsed suspension after verifying the password', async () => {
+  const now = new Date('2027-01-01T00:00:00.000Z');
+  let reactivation;
+  const userRepository = {
+    async findByPhoneNumber() {
+      return {
+        id: 'tutor-1', phoneNumber: '+251911111111', passwordHash: 'stored-hash',
+        role: 'tutor', status: 'suspended', mustChangePassword: false,
+      };
+    },
+    async reactivateExpiredSuspension(userId, at) {
+      reactivation = { userId, at };
+      return {
+        id: userId, fullName: 'Tutor Example', role: 'tutor', status: 'active',
+        mustChangePassword: false, credentialVersion: 0,
+      };
+    },
+  };
+  const loginUser = createLoginUser({
+    userRepository,
+    sessionRepository: { create: async () => ({ id: 'session-1' }) },
+    passwordHasher: { verify: async () => true, verifyDummy: async () => false },
+    accessTokens: { issue: async () => 'access-token' },
+    refreshTokens: { create: () => 'refresh-token', hash: () => 'hash' },
+    refreshLifetimeMs: 60_000,
+    clock: () => now,
+  });
+
+  const result = await loginUser({ phoneNumber: '0911111111', password: 'correct', clientType: 'mobile' });
+
+  assert.deepEqual(reactivation, { userId: 'tutor-1', at: now });
+  assert.equal(result.user.role, 'tutor');
+});
+
 test('refresh validates the stored hash and reuses the existing non-rotating session', async () => {
   const user = {
     id: 'parent-1',

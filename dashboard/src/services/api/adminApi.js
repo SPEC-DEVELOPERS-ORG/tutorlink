@@ -18,9 +18,36 @@ export async function getCurrentAdministrator() {
   return response?.data ?? null;
 }
 
-export async function refreshAdministratorSession() {
-  const response = await apiRequest('/auth/refresh', { method: 'POST' });
+export async function refreshAdministratorSession(sessionOwner = {
+  accessToken: dashboardSession.getAccessToken(),
+  csrfToken: dashboardSession.getCsrfToken(),
+}) {
+  if (
+    dashboardSession.getAccessToken() !== sessionOwner.accessToken ||
+    dashboardSession.getCsrfToken() !== sessionOwner.csrfToken
+  ) {
+    const error = new Error('The administrator session changed before renewal started.');
+    error.code = 'SESSION_CHANGED';
+    throw error;
+  }
+  const response = await apiRequest('/auth/refresh', {
+    method: 'POST',
+    sessionOwner,
+  });
   const data = response?.data ?? {};
+  if (!data.accessToken || !data.csrfToken) {
+    const error = new Error('The server did not return renewed session credentials.');
+    error.code = 'SESSION_REFRESH_FAILED';
+    throw error;
+  }
+  if (
+    dashboardSession.getAccessToken() !== sessionOwner.accessToken ||
+    dashboardSession.getCsrfToken() !== sessionOwner.csrfToken
+  ) {
+    const error = new Error('The administrator session changed while it was being renewed.');
+    error.code = 'SESSION_CHANGED';
+    throw error;
+  }
   dashboardSession.setAccessToken(data.accessToken);
   dashboardSession.setCsrfToken(data.csrfToken);
   return data;
