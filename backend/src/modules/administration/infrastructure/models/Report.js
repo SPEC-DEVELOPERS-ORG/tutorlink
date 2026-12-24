@@ -6,6 +6,32 @@ import {
 } from '../../domain/reportPolicy.js';
 import reportStatuses from '../../domain/reportStatus.js';
 
+const crossedRetentionDocumentSchema = new mongoose.Schema({
+  documentId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  storageState: { type: String, required: true, enum: ['Available', 'CleanupPending', 'Deleted'] },
+  cleanupJobStatus: {
+    type: String,
+    enum: ['Pending', 'Processing', 'Completed', 'NeedsReview', 'NotAvailable', 'Missing'],
+  },
+  cleanupOutcome: {
+    type: String,
+    required: true,
+    enum: [
+      'Deleted', 'Queued', 'InProgress', 'Unknown', 'RequiresReconciliation',
+      'CleanupJobMissing', 'DeletionOutcomeUnknown', 'StorageDeletedMetadataPending',
+      'MetadataInconsistent',
+    ],
+  },
+}, { _id: false });
+
+const documentPreservationFailureSchema = new mongoose.Schema({
+  reason: { type: String, required: true, enum: ['RETENTION_DELETION_IN_PROGRESS'] },
+  occurredAt: { type: Date, required: true },
+  followUpRequired: { type: Boolean, required: true },
+  fencedDocumentIds: [{ type: mongoose.Schema.Types.ObjectId, required: true }],
+  crossedDeletionBoundaryDocuments: { type: [crossedRetentionDocumentSchema], required: true },
+}, { _id: false });
+
 const reportSchema = new mongoose.Schema(
   {
     reporterUserId: {
@@ -34,6 +60,13 @@ const reportSchema = new mongoose.Schema(
     resolutionNote: String,
     isRetentionHoldActive: { type: Boolean, required: true, default: false },
     retentionHoldReleasedAt: Date,
+    documentPreservationStatus: {
+      type: String,
+      required: true,
+      default: 'NotRequired',
+      enum: ['NotRequired', 'Protected', 'NoDocuments', 'PartialFailure'],
+    },
+    documentPreservationFailure: { type: documentPreservationFailureSchema, default: undefined },
   },
   { timestamps: true },
 );
