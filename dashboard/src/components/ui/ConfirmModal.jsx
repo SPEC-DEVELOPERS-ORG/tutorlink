@@ -11,6 +11,7 @@ export default function ConfirmModal({
   onReasonChange,
   requireReason = false,
   loading = false,
+  confirmDisabled = false,
   onCancel,
   onConfirm,
   children,
@@ -68,7 +69,7 @@ export default function ConfirmModal({
           <Button
             variant={confirmVariant}
             loading={loading}
-            disabled={requireReason && !reason.trim()}
+            disabled={confirmDisabled || (requireReason && !reason.trim())}
             onClick={onConfirm}
           >
             {confirmLabel}
