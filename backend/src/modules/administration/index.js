@@ -8,11 +8,17 @@ import createAdminAccountController from './presentation/adminAccountController.
 import createAdminAccountRoutes from './presentation/adminAccountRoutes.js';
 import createAdminReportController from './presentation/adminReportController.js';
 import createAdminReportRoutes from './presentation/adminReportRoutes.js';
+import createReportSubmissionService from './application/reportSubmissionService.js';
+import createReportSubmissionController from './presentation/reportSubmissionController.js';
+import createReportSubmissionRoutes from './presentation/reportSubmissionRoutes.js';
 
 export default function createAdministrationModule({
   authenticate,
   authorizeRoles,
   accounts,
+  reviewReportTargets,
+  documentService,
+  reportSubmissionRateLimiter,
   withTransaction,
   models = {},
 }) {
@@ -24,6 +30,9 @@ export default function createAdministrationModule({
   )) {
     throw new TypeError('The Auth administrative account service must be provided.');
   }
+  if (typeof reportSubmissionRateLimiter !== 'function') {
+    throw new TypeError('The report-submission rate limiter must be provided.');
+  }
 
   const service = createAdminAccountManagementService({
     accounts,
@@ -34,6 +43,21 @@ export default function createAdministrationModule({
   const controller = createAdminAccountController({ service });
   const reportService = createAdminReportQueryService({ Report: models.Report ?? Report });
   const reportController = createAdminReportController({ service: reportService });
+  const reportSubmissionService = createReportSubmissionService({
+    Report: models.Report ?? Report,
+    AuditLog: models.AuditLog ?? AuditLog,
+    accounts,
+    reviewReportTargets,
+    documentService,
+    withTransaction,
+  });
+  const reportSubmissionController = createReportSubmissionController({ service: reportSubmissionService });
+  const publicReportRoutes = createReportSubmissionRoutes({
+    controller: reportSubmissionController,
+    authenticate,
+    authorizeRoles,
+    rateLimiter: reportSubmissionRateLimiter,
+  });
   const routes = Router();
   routes.use(createAdminAccountRoutes({ controller, authenticate, authorizeRoles }));
   routes.use(createAdminReportRoutes({
@@ -42,5 +66,14 @@ export default function createAdministrationModule({
     authorizeRoles,
   }));
 
-  return { routes, service, controller, reportService, reportController };
+  return {
+    routes,
+    publicReportRoutes,
+    service,
+    controller,
+    reportService,
+    reportController,
+    reportSubmissionService,
+    reportSubmissionController,
+  };
 }

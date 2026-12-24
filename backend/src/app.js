@@ -2,6 +2,7 @@ import express from "express";
 import helmet from "helmet";
 import createCorsMiddleware from "./config/cors.js";
 import { toAuthHttpError } from "./modules/auth/presentation/errors/authErrorHttpStatus.js";
+import ReviewError from './modules/reviews/domain/ReviewError.js';
 
 export const handleAppError = (err, req, res, next) => {
   if (res.headersSent) {
@@ -63,6 +64,14 @@ export const handleAppError = (err, req, res, next) => {
   }
 
   if (err?.name === "AdministrationError") {
+    return res.status(err.statusCode ?? 500).json({
+      success: false,
+      code: err.code,
+      message: err.message,
+    });
+  }
+
+  if (err?.name === ReviewError.name) {
     return res.status(err.statusCode ?? 500).json({
       success: false,
       code: err.code,
@@ -138,6 +147,7 @@ export const createApp = ({
   authModule,
   tutorModule,
   administrationRoutes,
+  publicReportRoutes,
   adminDashboardOrigin,
   trustProxyHops = 0,
 }) => {
@@ -208,6 +218,9 @@ export const createApp = ({
   }
   if (administrationRoutes) {
     app.use("/api/v1/admin", administrationRoutes);
+  }
+  if (publicReportRoutes) {
+    app.use("/api/v1/reports", publicReportRoutes);
   }
   if (tutorModule?.tutorRoutes) {
     app.use("/api/v1/tutors", tutorModule.tutorRoutes);
