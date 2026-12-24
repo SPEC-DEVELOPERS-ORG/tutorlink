@@ -19,6 +19,14 @@ function retentionDeletionInProgress() {
   });
 }
 
+function reportRetentionConflict(code) {
+  return new VerificationDocumentError({
+    code,
+    message: 'Document retention changed concurrently. Retry the report transaction.',
+    statusCode: 409,
+  });
+}
+
 function inSession(query, session) {
   return session && typeof query?.session === 'function'
     ? query.session(session)
@@ -413,6 +421,191 @@ export default function createVerificationDocumentService({
       { $inc: { retentionHoldRevision: 1 } },
       { session },
     );
+  }
+
+  function validateReportRetentionTarget({ targetType, targetId, session }) {
+    if (!session || typeof session !== 'object') {
+      throw new TypeError('A MongoDB session is required for report retention operations.');
+    }
+    if (!['user', 'review'].includes(targetType) || !mongoose.isValidObjectId(targetId)) {
+      fail('VALIDATION_FAILED', 'A valid report target is required.');
+    }
+  }
+
+  async function resolveReportTutorId({ targetType, targetId, session }) {
+    let tutorUserId = targetId;
+    if (targetType === 'review') {
+      if (!Review) throw new TypeError('The Review module model is required for review retention holds.');
+      const review = await inSession(
+        Review.findById(targetId).select('tutorId'),
+        session,
+      ).lean().exec();
+      if (!review) {
+        fail('REPORT_TARGET_NOT_FOUND', 'The review report target was not found.', 404);
+      }
+      tutorUserId = review.tutorId;
+    }
+
+    const tutor = await inSession(
+      TutorProfile.findOne({ userId: tutorUserId }).select('_id'),
+      session,
+    ).lean().exec();
+    return tutor?._id ?? null;
+  }
+
+  async function findReportRetentionDocuments(tutorId, session, includeStorageKey = false) {
+    const selectedFields = includeStorageKey
+      ? '_id storageState +retentionDeletionStartedAt +storageKey'
+      : '_id storageState +retentionDeletionStartedAt';
+    return inSession(
+      VerificationDocument.find({ tutorId }).select(selectedFields),
+      session,
+    ).lean().exec();
+  }
+
+  async function auditReportRetentionHold({ tutorId, action, outcome, session }) {
+    if (!AuditLog) throw new TypeError('An audit log is required for report retention holds.');
+    await AuditLog.create([{
+      actorType: 'System',
+      action: `DOCUMENT_RETENTION_HOLD_${action}:Report`,
+      targetType: 'TutorProfile',
+      targetId: tutorId,
+      tutorId,
+      outcome,
+      correlationId: randomUUID(),
+    }], { session });
+  }
+
+  async function placeReportRetentionHold({ targetType, targetId, session }) {
+    validateReportRetentionTarget({ targetType, targetId, session });
+    const tutorId = await resolveReportTutorId({ targetType, targetId, session });
+    if (!tutorId) {
+      return { outcome: 'NoDocuments', tutorId: null, fencedDocumentIds: [] };
+    }
+
+    const documents = await findReportRetentionDocuments(tutorId, session);
+    if (documents.some((document) => document.retentionDeletionStartedAt)) {
+      throw retentionDeletionInProgress();
+    }
+    const activeDocuments = documents.filter((document) => document.storageState !== 'Deleted');
+    if (!activeDocuments.length) {
+      return { outcome: 'NoDocuments', tutorId: String(tutorId), fencedDocumentIds: [] };
+    }
+
+    const fencedDocumentIds = activeDocuments.map((document) => String(document._id));
+    const alreadyHeld = await hasActiveRetentionHold(tutorId, { session });
+    if (alreadyHeld) {
+      return { outcome: 'AlreadyHeld', tutorId: String(tutorId), fencedDocumentIds };
+    }
+
+    const result = await VerificationDocument.updateMany(
+      {
+        tutorId,
+        storageState: { $ne: 'Deleted' },
+        retentionDeletionStartedAt: { $exists: false },
+      },
+      { $inc: { retentionHoldRevision: 1 } },
+      { session },
+    );
+    if ((result.matchedCount ?? result.modifiedCount ?? 0) !== activeDocuments.length) {
+      throw reportRetentionConflict('REPORT_RETENTION_HOLD_CONFLICT');
+    }
+    await auditReportRetentionHold({ tutorId, action: 'PLACED', outcome: 'Success', session });
+    return { outcome: 'Held', tutorId: String(tutorId), fencedDocumentIds };
+  }
+
+  function cleanupOutcome(document, job) {
+    if (document.storageState === 'Deleted') {
+      return { cleanupJobStatus: 'NotAvailable', cleanupOutcome: 'Deleted' };
+    }
+    if (!job) return { cleanupJobStatus: 'Missing', cleanupOutcome: 'CleanupJobMissing' };
+    if (job.status === 'NeedsReview' && job.lastErrorCode === 'CLEANUP_FINALIZATION_FAILED') {
+      return { cleanupJobStatus: job.status, cleanupOutcome: 'StorageDeletedMetadataPending' };
+    }
+    if (job.status === 'Completed') {
+      return { cleanupJobStatus: job.status, cleanupOutcome: 'MetadataInconsistent' };
+    }
+    return { cleanupJobStatus: job.status, cleanupOutcome: 'DeletionOutcomeUnknown' };
+  }
+
+  async function recoverReportRetentionHold({ targetType, targetId, session }) {
+    validateReportRetentionTarget({ targetType, targetId, session });
+    const tutorId = await resolveReportTutorId({ targetType, targetId, session });
+    if (!tutorId) {
+      return {
+        outcome: 'NoDocuments',
+        tutorId: null,
+        fencedDocumentIds: [],
+        crossedDeletionBoundaryDocuments: [],
+      };
+    }
+
+    const documents = await findReportRetentionDocuments(tutorId, session, true);
+    if (!documents.length) {
+      return {
+        outcome: 'NoDocuments',
+        tutorId: String(tutorId),
+        fencedDocumentIds: [],
+        crossedDeletionBoundaryDocuments: [],
+      };
+    }
+    const crossed = documents.filter((document) => (
+      document.storageState === 'Deleted' || document.retentionDeletionStartedAt
+    ));
+    const eligible = documents.filter((document) => (
+      document.storageState !== 'Deleted' && !document.retentionDeletionStartedAt
+    ));
+    const alreadyHeld = await hasActiveRetentionHold(tutorId, { session });
+
+    if (eligible.length && !alreadyHeld) {
+      const result = await VerificationDocument.updateMany(
+        {
+          tutorId,
+          storageState: { $ne: 'Deleted' },
+          retentionDeletionStartedAt: { $exists: false },
+        },
+        { $inc: { retentionHoldRevision: 1 } },
+        { session },
+      );
+      if ((result.matchedCount ?? result.modifiedCount ?? 0) !== eligible.length) {
+        throw reportRetentionConflict('REPORT_RETENTION_RECOVERY_CONFLICT');
+      }
+    }
+    if (!alreadyHeld) {
+      await auditReportRetentionHold({
+        tutorId,
+        action: 'RECOVERED',
+        outcome: crossed.length ? 'Partial' : 'Success',
+        session,
+      });
+    }
+
+    const keyedBoundaryDocuments = crossed.filter((document) => (
+      document.storageState !== 'Deleted' && document.storageKey
+    ));
+    const cleanupJobs = keyedBoundaryDocuments.length
+      ? await inSession(
+        StorageCleanupJob.find({
+          objectKey: { $in: keyedBoundaryDocuments.map((document) => document.storageKey) },
+        }).select('objectKey status lastErrorCode'),
+        session,
+      ).lean().exec()
+      : [];
+    const jobsByObjectKey = new Map(cleanupJobs.map((job) => [job.objectKey, job]));
+
+    return {
+      outcome: crossed.length ? 'Partial' : (alreadyHeld ? 'AlreadyHeld' : 'Recovered'),
+      tutorId: String(tutorId),
+      fencedDocumentIds: eligible.map((document) => String(document._id)),
+      crossedDeletionBoundaryDocuments: crossed.map((document) => {
+        const job = document.storageKey ? jobsByObjectKey.get(document.storageKey) : null;
+        return {
+          documentId: String(document._id),
+          storageState: document.storageState,
+          ...cleanupOutcome(document, job),
+        };
+      }),
+    };
   }
 
   function documentRetentionDeadline(document) {
@@ -963,6 +1156,8 @@ export default function createVerificationDocumentService({
     getTutorDocumentContent,
     placeLawfulRetentionHold,
     releaseLawfulRetentionHold,
+    placeReportRetentionHold,
+    recoverReportRetentionHold,
     scheduleDocumentRetention,
     scheduleTutorDocumentRetention,
     scheduleRetentionAfterReview,
