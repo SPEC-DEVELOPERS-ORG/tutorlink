@@ -494,10 +494,6 @@ export default function createVerificationDocumentService({
 
     const fencedDocumentIds = activeDocuments.map((document) => String(document._id));
     const alreadyHeld = await hasActiveRetentionHold(tutorId, { session });
-    if (alreadyHeld) {
-      return { outcome: 'AlreadyHeld', tutorId: String(tutorId), fencedDocumentIds };
-    }
-
     const result = await VerificationDocument.updateMany(
       {
         tutorId,
@@ -509,6 +505,9 @@ export default function createVerificationDocumentService({
     );
     if ((result.matchedCount ?? result.modifiedCount ?? 0) !== activeDocuments.length) {
       throw reportRetentionConflict('REPORT_RETENTION_HOLD_CONFLICT');
+    }
+    if (alreadyHeld) {
+      return { outcome: 'AlreadyHeld', tutorId: String(tutorId), fencedDocumentIds };
     }
     await auditReportRetentionHold({ tutorId, action: 'PLACED', outcome: 'Success', session });
     return { outcome: 'Held', tutorId: String(tutorId), fencedDocumentIds };
@@ -557,7 +556,7 @@ export default function createVerificationDocumentService({
     ));
     const alreadyHeld = await hasActiveRetentionHold(tutorId, { session });
 
-    if (eligible.length && !alreadyHeld) {
+    if (eligible.length) {
       const result = await VerificationDocument.updateMany(
         {
           tutorId,

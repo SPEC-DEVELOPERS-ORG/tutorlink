@@ -137,7 +137,7 @@ test('an existing hold makes duplicate placement a no-op', async () => {
 
   assert.equal(result.outcome, 'AlreadyHeld');
   assert.deepEqual(result.fencedDocumentIds, ['doc-1']);
-  assert.equal(calls.updates.length, 0);
+  assert.equal(calls.updates.length, 1);
   assert.equal(calls.audits.length, 0);
 });
 
@@ -227,9 +227,10 @@ test('normal placement rejects a deleted document that crossed the deletion boun
     targetType: 'user', targetId: targetUserId, session,
   }), { code: 'RETENTION_DELETION_IN_PROGRESS', statusCode: 409 });
   assert.equal(calls.updates.length, 0);
+  assert.equal(calls.audits.length, 0);
 });
 
-test('recovery retry after commit does not increment revisions or duplicate audits', async () => {
+test('recovery retry keeps an active hold fenced without duplicating audits', async () => {
   const { calls, service, setActiveHold } = setup({
     documents: [{ _id: 'doc-1', storageState: 'Available' }],
   });
@@ -246,7 +247,7 @@ test('recovery retry after commit does not increment revisions or duplicate audi
   assert.equal(first.outcome, 'Recovered');
   assert.deepEqual(retry.fencedDocumentIds, ['doc-1']);
   assert.equal(retry.outcome, 'AlreadyHeld');
-  assert.equal(calls.updates.length, 1);
+  assert.equal(calls.updates.length, 2);
   assert.equal(calls.audits.length, 1);
 });
 
