@@ -389,27 +389,52 @@ server.patch('/api/v1/parents/me', (req, res) => {
   return sendSuccess(res, updated);
 });
 
+function resolveMockCaller(req) {
+  const authHeader = String(req?.headers?.authorization || '');
+  if (authHeader.startsWith('Bearer mock-access-token-')) {
+    const tokenUserId = authHeader.slice('Bearer mock-access-token-'.length).trim();
+    if (tokenUserId) {
+      for (const user of mockUsers.values()) {
+        if (user.id === tokenUserId) return user;
+      }
+      return {
+        id: tokenUserId,
+        role: currentMockUser?.role || 'parent',
+      };
+    }
+  }
+  return currentMockUser || {
+    id: initialStore.activeParentId || 'mock-parent-001',
+    role: 'parent',
+  };
+}
+
 // ---------------------------------------------------------------------------
 // R2 Tutoring Request Endpoints — reads/writes src/mocks/data/tutoringRequests.json
 // Follows B5 contract: POST /api/v1/requests and GET /api/v1/requests
 // ---------------------------------------------------------------------------
 server.get('/api/v1/requests', (req, res) => {
+  const caller = resolveMockCaller(req);
   const store = readRequestsFile();
   const requests = Array.isArray(store.requests) ? store.requests : [];
-  const callerId = currentMockUser?.id || initialStore.activeParentId || 'mock-parent-001';
   const owned = requests.filter(
-    (entry) => entry.parentId === callerId || entry.tutorId === callerId,
+    (entry) => entry.parentId === caller.id || entry.tutorId === caller.id,
   );
   return sendSuccess(res, owned);
 });
 
 server.post('/api/v1/requests', (req, res) => {
+  const caller = resolveMockCaller(req);
+  if (caller.role !== 'parent') {
+    return sendError(res, 403, 'FORBIDDEN', 'Only parent accounts can submit tutoring requests.');
+  }
+
   const errors = validateTutoringRequestBody(req.body);
   if (errors.length > 0) {
     return sendError(res, 400, 'VALIDATION_FAILED', 'Validation failed.', errors);
   }
 
-  const callerId = currentMockUser?.id || initialStore.activeParentId || 'mock-parent-001';
+  const callerId = caller.id;
   const tutorId = req.body.tutorId.trim();
 
   if (callerId === tutorId) {

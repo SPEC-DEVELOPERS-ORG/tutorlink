@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createMyParentProfile,
   getMyParentProfile,
@@ -9,6 +9,7 @@ import { validateParentProfile } from '../utils/validateParentProfile';
 import { getErrorMessage } from '../../../i18n';
 
 export function useParentProfile(initialProfile = null) {
+  const loadIdRef = useRef(0);
   const [profile, setProfile] = useState(initialProfile);
   const [referenceOptions, setReferenceOptions] = useState({
     gradeLevels: [],
@@ -23,22 +24,29 @@ export function useParentProfile(initialProfile = null) {
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   const load = useCallback(async () => {
+    const requestId = ++loadIdRef.current;
     setLoading(true);
     setLoadError(null);
     try {
       const [options, fetchedProfile] = await Promise.all([
         getReferenceOptions(),
         getMyParentProfile().catch((err) => {
-          if (err?.status === 404) return null;
+          if (err?.status === 404 && err?.code !== 'ENDPOINT_UNAVAILABLE') {
+            return null;
+          }
           throw err;
         }),
       ]);
+      if (requestId !== loadIdRef.current) return;
       setReferenceOptions(options);
       setProfile(fetchedProfile);
     } catch (err) {
+      if (requestId !== loadIdRef.current) return;
       setLoadError(getErrorMessage(err?.code));
     } finally {
-      setLoading(false);
+      if (requestId === loadIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 

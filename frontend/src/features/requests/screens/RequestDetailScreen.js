@@ -113,6 +113,14 @@ export function RequestDetailScreen({ route, role: roleProp }) {
       setActionSuccess(t('requests.actionSuccess'));
     } catch (err) {
       setActionError(getErrorMessage(err?.code, err?.message));
+      if (err?.status === 409 || err?.code === 'INVALID_STATE_TRANSITION' || err?.code === 'CONFLICT') {
+        try {
+          const latest = await getRequestById(requestId);
+          setRequest(latest);
+        } catch {
+          // Keep the conflict error banner visible if refresh also fails.
+        }
+      }
     } finally {
       actionInFlightRef.current = false;
       setSubmittingAction(false);

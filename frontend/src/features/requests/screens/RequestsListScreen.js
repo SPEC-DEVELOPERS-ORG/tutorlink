@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { ScreenContainer } from '../../../components/ScreenContainer';
+import { AppButton } from '../../../components/AppButton';
 import { LoadingState } from '../../../components/LoadingState';
 import { EmptyState } from '../../../components/EmptyState';
 import { ErrorState } from '../../../components/ErrorState';
@@ -17,6 +18,17 @@ function extractItems(result) {
   return [];
 }
 
+function extractPagination(result, fallbackPage) {
+  const pagination = result?.pagination;
+  if (!pagination || typeof pagination !== 'object') {
+    return { page: fallbackPage, totalPages: fallbackPage };
+  }
+  return {
+    page: Number(pagination.page) || fallbackPage,
+    totalPages: Number(pagination.totalPages) || fallbackPage,
+  };
+}
+
 /**
  * Displays the authenticated parent's or tutor's tutoring requests & arrangements.
  * PRIVACY RULE: Never shows phone numbers or exact service addresses on the list screen.
@@ -24,34 +36,57 @@ function extractItems(result) {
 export function RequestsListScreen({ navigation, role: roleProp }) {
   const auth = useAuth();
   const role = roleProp ?? auth?.user?.role ?? 'parent';
+  const loadIdRef = useRef(0);
   const [items, setItems] = useState([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (targetPage = 1, append = false) => {
+    const requestId = ++loadIdRef.current;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const result = await listRequests({ page: 1, limit: 20 });
-      setItems(extractItems(result));
+      const result = await listRequests({ page: targetPage, limit: 20 });
+      if (requestId !== loadIdRef.current) return;
+      const nextItems = extractItems(result);
+      const nextPagination = extractPagination(result, targetPage);
+      setItems((prev) => {
+        if (!append) return nextItems;
+        const seen = new Set(prev.map((entry) => entry.id));
+        return [...prev, ...nextItems.filter((entry) => !seen.has(entry.id))];
+      });
+      setPage(nextPagination.page);
+      setTotalPages(nextPagination.totalPages);
     } catch (err) {
+      if (requestId !== loadIdRef.current) return;
       setError(getErrorMessage(err?.code, err?.message));
     } finally {
-      setLoading(false);
+      if (requestId === loadIdRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    load();
+    load(1, false);
   }, [load]);
 
   useFocusEffect(
     useCallback(() => {
-      load();
+      load(1, false);
     }, [load]),
   );
 
   const isTutor = role === 'tutor';
+  const hasMore = page < totalPages;
 
   return (
     <ScreenContainer>
@@ -87,6 +122,15 @@ export function RequestsListScreen({ navigation, role: roleProp }) {
               onPress={() => navigation?.navigate('RequestDetail', { requestId: item.id })}
             />
           ))}
+          {hasMore ? (
+            <AppButton
+              title={loadingMore ? t('common.loading') : 'Load More'}
+              variant="secondary"
+              loading={loadingMore}
+              disabled={loadingMore}
+              onPress={() => load(page + 1, true)}
+            />
+          ) : null}
         </View>
       )}
     </ScreenContainer>
