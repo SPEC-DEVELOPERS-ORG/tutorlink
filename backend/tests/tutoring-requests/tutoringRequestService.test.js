@@ -18,8 +18,8 @@ function matches(request, filter) {
   if (filter.completionPendingAt && new Date(request.completionPendingAt).getTime() !== new Date(filter.completionPendingAt).getTime()) return false;
   if (filter.completionPendingBy?.$ne && String(request.completionPendingBy) === String(filter.completionPendingBy.$ne)) return false;
   if (filter.completionPendingBy && !filter.completionPendingBy.$ne && String(request.completionPendingBy) !== String(filter.completionPendingBy)) return false;
-  const pendingCapacity = filter.$expr?.$lt?.[1];
-  if (pendingCapacity !== undefined && request.notificationEvents.filter((event) => !event.deliveredAt).length >= pendingCapacity) return false;
+  const notificationCapacity = filter.$expr?.$lt?.[1];
+  if (notificationCapacity !== undefined && request.notificationEvents.length >= notificationCapacity) return false;
   if (filter.$or && !filter.$or.some((condition) =>
     Object.entries(condition).every(([key, value]) => String(request[key]) === String(value)))) return false;
   return true;
@@ -372,6 +372,31 @@ test('a full undelivered notification queue blocks another transition without dr
   assert.equal(record.status, 'Accepted');
   assert.equal(record.notificationEvents.length, 50);
   assert.ok(record.notificationEvents.every((event) => !event.deliveredAt));
+});
+
+test('a concurrent notification delivery is compacted before a full-array append', async () => {
+  const { service } = setup({ failNotifications: true });
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  while (record.notificationEvents.length < 50) {
+    record.notificationEvents.push({
+      eventType: 'RequestAccepted',
+      recipientUserId: parentId,
+      deduplicationKey: `pending-${record.notificationEvents.length}`,
+    });
+  }
+  const oldestPendingKey = record.notificationEvents[0].deduplicationKey;
+
+  MemoryRequest.beforeFindOneAndUpdate = async () => {
+    record.notificationEvents[1].deliveredAt = new Date('2026-12-23T09:59:00.000Z');
+  };
+
+  await service.requestCompletion(pending.id, parentId, 'parent');
+
+  assert.ok(record.notificationEvents.some((event) => event.deduplicationKey === oldestPendingKey));
+  assert.equal(record.notificationEvents.length, 50);
+  assert.equal(record.status, 'Completion Pending');
 });
 
 test('request details reveal the other party phone and address only while access is active and audit address reads first', async () => {
