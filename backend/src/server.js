@@ -49,11 +49,11 @@ const tutorProfileModule = createTutorProfileModule({
   authorizeRoles: authModule.authorizeRoles,
   documentService: tutorVerificationModule.service,
 });
-const administrationModule = createAdministrationModule({
+const reviewModule = createReviewModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
-  accounts: authModule.administrativeAccounts,
-  withTransaction: withDatabaseTransaction,
+  updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
+  transactionRunner: withDatabaseTransaction,
 });
 const notificationModule = createNotificationModule();
 const tutoringRequestModule = createTutoringRequestModule({
@@ -62,11 +62,21 @@ const tutoringRequestModule = createTutoringRequestModule({
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   requestNotifications: notificationModule.requestNotifications,
 });
-const reviewModule = createReviewModule({
+const administrationModule = createAdministrationModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
-  updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
-  transactionRunner: withDatabaseTransaction,
+  accounts: authModule.administrativeAccounts,
+  reviewReportTargets: reviewModule.reportTargets,
+  reviewModeration: reviewModule.service.moderateReview,
+  statistics: {
+    countUsers: authModule.administrativeAccounts.countUsers,
+    countApprovedTutors: tutorProfileModule.countApprovedTutors,
+    countRequests: tutoringRequestModule.countRequests,
+  },
+  documentService: tutorVerificationModule.service,
+  reportOutcomeNotifications: notificationModule.requestNotifications,
+  reportSubmissionRateLimiter: authModule.reportSubmissionRateLimiter,
+  withTransaction: withDatabaseTransaction,
 });
 const app = createApp({
   isDatabaseConnected,
@@ -76,6 +86,7 @@ const app = createApp({
   tutorProfileRoutes: tutorProfileModule.routes,
   tutorModule: tutorProfileModule,
   administrationRoutes: administrationModule.routes,
+  publicReportRoutes: administrationModule.publicReportRoutes,
   tutorVerificationRoutes: tutorVerificationModule.routes,
   tutorVerificationAdminRoutes: tutorVerificationModule.adminRoutes,
   tutoringRequestRoutes: tutoringRequestModule.routes,

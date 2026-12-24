@@ -175,6 +175,12 @@ const config = {
         }),
         limit: parseInteger("AUTH_PASSWORD_RATE_LIMIT", 5),
       },
+      reportSubmission: {
+        windowMs: parseInteger("REPORT_SUBMISSION_RATE_WINDOW_MS", 60 * 60_000, {
+          maximum: maxTimerDelayMs,
+        }),
+        limit: parseInteger("REPORT_SUBMISSION_RATE_LIMIT", 5),
+      },
     },
   },
 

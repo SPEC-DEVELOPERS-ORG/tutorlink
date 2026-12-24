@@ -19,6 +19,10 @@ export default class AuthUserRepository {
     throw new Error('AuthUserRepository.listForAdministration must be implemented.');
   }
 
+  async countUsers() {
+    throw new Error('AuthUserRepository.countUsers must be implemented.');
+  }
+
   async findForAdministration() {
     throw new Error('AuthUserRepository.findForAdministration must be implemented.');
   }

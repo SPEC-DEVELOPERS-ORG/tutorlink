@@ -5,17 +5,21 @@ import createReviewService from '../../src/modules/reviews/application/reviewSer
 const parentId = '65a000000000000000000001';
 const tutorId = '65a000000000000000000002';
 const requestId = '65a000000000000000000003';
+const reviewId = '65a000000000000000000004';
 
 function setup({ request = { _id: requestId, parentId, tutorId, status: 'Completed' }, duplicate = false } = {}) {
   const saved = [];
   const queries = [];
+  const aggregations = [];
+  const aggregationSessions = [];
+  const sessions = [];
   const paginationCalls = {};
   const reviewRows = [
     { _id: '65a000000000000000000004', tutorId, rating: 4, comment: 'Good', moderationStatus: 'Visible' },
     { _id: '65a000000000000000000005', tutorId, rating: 1, comment: 'Hidden', moderationStatus: 'Hidden' },
   ];
   const query = (value) => ({
-    session() { return this; },
+    session(session) { sessions.push(session); return this; },
     select() { return this; },
     sort() { return this; },
     skip(value) { paginationCalls.skip = value; return this; },
@@ -23,6 +27,13 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     lean() { return this; },
     exec: async () => value,
   });
+  const moderationReview = {
+    _id: reviewId,
+    tutorId,
+    rating: 4,
+    moderationStatus: 'Visible',
+    async save(options) { moderationReview.saveOptions = options; },
+  };
   class Review {
     constructor(data) { Object.assign(this, data, { _id: '65a000000000000000000006' }); }
     async save() {
@@ -30,9 +41,10 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
       saved.push(this);
     }
     toJSON() { return { ...this }; }
-    static aggregate() {
+    static aggregate(pipeline) {
+      aggregations.push(pipeline);
       const aggregate = {
-        session() { return this; },
+        session(session) { aggregationSessions.push(session); return this; },
         exec: async () => [{ ratingAvg: 5, ratingCount: 1 }],
       };
       return aggregate;
@@ -45,6 +57,9 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
       queries.push(filter);
       return query(reviewRows.filter((row) => row.tutorId === filter.tutorId && row.moderationStatus === filter.moderationStatus).length);
     }
+    static findById(id) {
+      return query(id === reviewId ? moderationReview : null);
+    }
   }
   let summaryUpdate;
   const service = createReviewService({
@@ -55,7 +70,17 @@ function setup({ request = { _id: requestId, parentId, tutorId, status: 'Complet
     updateTutorRatingSummary: async (id, options) => { summaryUpdate = { id: String(id), ...options }; },
     withTransaction: async (work) => work({ id: 'session' }),
   });
-  return { service, saved, queries, paginationCalls, getSummaryUpdate: () => summaryUpdate };
+  return {
+    service,
+    saved,
+    queries,
+    aggregations,
+    aggregationSessions,
+    sessions,
+    paginationCalls,
+    moderationReview,
+    getSummaryUpdate: () => summaryUpdate,
+  };
 }
 
 test('a parent submits one review for a completed request and refreshes the tutor summary', async () => {
@@ -121,4 +146,59 @@ test('review retrieval rejects unsupported and out-of-range pagination', async (
   await assert.rejects(service.listTutorReviews(tutorId, { limit: '51' }), { code: 'VALIDATION_FAILED' });
   await assert.rejects(service.listTutorReviews(tutorId, { page: '0' }), { code: 'VALIDATION_FAILED' });
   await assert.rejects(service.listTutorReviews(tutorId, { cursor: 'x' }), { code: 'VALIDATION_FAILED' });
+});
+
+test('moderation records the administrator decision and refreshes visible tutor ratings in the supplied session', async () => {
+  const context = setup();
+  const session = { id: 'moderation-transaction' };
+  const result = await context.service.moderateReview({
+    reviewId,
+    actorUserId: parentId,
+    status: 'Hidden',
+    reason: 'The review contains inappropriate personal information.',
+    session,
+  });
+
+  assert.equal(context.moderationReview.moderationStatus, 'Hidden');
+  assert.equal(context.moderationReview.moderatedBy, parentId);
+  assert.equal(context.moderationReview.moderationReason, 'The review contains inappropriate personal information.');
+  assert.equal(context.moderationReview.saveOptions.session, session);
+  assert.equal(context.sessions.at(-1), session);
+  assert.equal(context.aggregationSessions.at(-1), session);
+  assert.deepEqual(context.aggregations.at(-1)[0], {
+    $match: { tutorId, moderationStatus: 'Visible' },
+  });
+  assert.deepEqual(context.getSummaryUpdate(), {
+    id: tutorId,
+    ratingAvg: 5,
+    ratingCount: 1,
+    session,
+  });
+  assert.equal(result.moderationStatus, 'Hidden');
+  assert.equal(result.moderatedBy, parentId);
+  assert.equal(Object.hasOwn(result, 'comment'), false);
+});
+
+test('review moderation requires valid IDs, status, reason, and transaction session', async () => {
+  const { service } = setup();
+  await assert.rejects(service.moderateReview({
+    reviewId: 'invalid',
+    actorUserId: parentId,
+    status: 'Hidden',
+    reason: 'Reason.',
+    session: { id: 'session' },
+  }), { code: 'VALIDATION_FAILED' });
+  await assert.rejects(service.moderateReview({
+    reviewId,
+    actorUserId: parentId,
+    status: 'Unknown',
+    reason: 'Reason.',
+    session: { id: 'session' },
+  }), { code: 'VALIDATION_FAILED' });
+  await assert.rejects(service.moderateReview({
+    reviewId,
+    actorUserId: parentId,
+    status: 'Hidden',
+    reason: 'Reason.',
+  }), TypeError);
 });

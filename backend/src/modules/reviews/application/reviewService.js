@@ -54,6 +54,7 @@ function toReviewDto(review) {
 }
 
 const MAX_REVIEW_PAGE_SIZE = 50;
+const moderationStatuses = new Set(['Visible', 'Hidden']);
 
 function parseReviewPagination(query = {}) {
   const unsupported = Object.keys(query).find((key) => !['page', 'limit'].includes(key));
@@ -159,6 +160,54 @@ export default function createReviewService({
       return {
         data: reviews.map(toReviewDto),
         pagination: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) },
+      };
+    },
+
+    async moderateReview({ reviewId, actorUserId, status, reason, session }) {
+      const errors = [];
+      if (typeof reviewId !== 'string' || !/^[a-f\d]{24}$/i.test(reviewId)) {
+        errors.push({ field: 'reviewId', message: 'A valid review ID is required.' });
+      }
+      if (typeof actorUserId !== 'string' || !/^[a-f\d]{24}$/i.test(actorUserId)) {
+        errors.push({ field: 'actorUserId', message: 'A valid administrator ID is required.' });
+      }
+      if (!moderationStatuses.has(status)) {
+        errors.push({ field: 'status', message: 'Status must be Visible or Hidden.' });
+      }
+      if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
+        errors.push({ field: 'reason', message: 'A moderation reason of 1 to 1000 characters is required.' });
+      }
+      if (errors.length) invalid('Review moderation data is invalid.', errors);
+      if (!session) throw new TypeError('A transaction session is required for review moderation.');
+
+      const review = await Review.findById(reviewId).session(session).exec();
+      if (!review) notFound();
+
+      review.moderationStatus = status;
+      review.moderatedBy = actorUserId;
+      review.moderatedAt = new Date();
+      review.moderationReason = reason.trim();
+      await review.save({ session });
+
+      const aggregation = Review.aggregate([
+        { $match: { tutorId: review.tutorId, moderationStatus: 'Visible' } },
+        { $group: { _id: null, ratingAvg: { $avg: '$rating' }, ratingCount: { $sum: 1 } } },
+      ]);
+      aggregation.session(session);
+      const [summary] = await aggregation.exec();
+      await updateTutorRatingSummary(review.tutorId, {
+        ratingAvg: summary?.ratingAvg ?? 0,
+        ratingCount: summary?.ratingCount ?? 0,
+        session,
+      });
+
+      return {
+        id: String(review._id ?? review.id),
+        tutorId: String(review.tutorId),
+        moderationStatus: review.moderationStatus,
+        moderatedBy: String(review.moderatedBy),
+        moderatedAt: review.moderatedAt,
+        moderationReason: review.moderationReason,
       };
     },
   };

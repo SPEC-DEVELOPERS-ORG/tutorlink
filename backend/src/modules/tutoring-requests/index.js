@@ -23,5 +23,8 @@ export default function createTutoringRequestModule({
   });
   const controller = createTutoringRequestController({ service });
   const routes = createTutoringRequestRoutes({ controller, authenticate, authorizeRoles });
-  return { routes, service, controller };
+  async function countRequests() {
+    return (models.TutoringRequest ?? TutoringRequest).countDocuments({}).exec();
+  }
+  return { routes, service, controller, countRequests };
 }
