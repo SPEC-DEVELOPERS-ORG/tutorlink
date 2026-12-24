@@ -15,7 +15,7 @@ function responseRecorder() {
 }
 
 test('request route table applies the documented roles to lifecycle operations', () => {
-  const controller = Object.fromEntries(['create', 'list', 'get', 'accept', 'decline', 'withdraw', 'cancel']
+  const controller = Object.fromEntries(['create', 'list', 'get', 'accept', 'decline', 'withdraw', 'cancel', 'complete', 'confirmCompletion', 'rejectCompletion']
     .map((name) => [name, () => {}]));
   const authenticate = () => () => {};
   const authorizeRoles = (...roles) => Object.assign(() => {}, { allowedRoles: roles });
@@ -31,6 +31,9 @@ test('request route table applies the documented roles to lifecycle operations',
   assert.deepEqual(routes.get('PATCH /:id/decline'), ['tutor']);
   assert.deepEqual(routes.get('PATCH /:id/withdraw'), ['parent']);
   assert.deepEqual(routes.get('PATCH /:id/cancel'), ['parent', 'tutor']);
+  assert.deepEqual(routes.get('PATCH /:id/complete'), ['parent', 'tutor']);
+  assert.deepEqual(routes.get('PATCH /:id/complete/confirm'), ['parent', 'tutor']);
+  assert.deepEqual(routes.get('PATCH /:id/complete/reject'), ['parent', 'tutor']);
 });
 
 test('create controller returns a no-store 201 response with the new request', async () => {

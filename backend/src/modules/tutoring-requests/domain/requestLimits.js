@@ -1,0 +1,2 @@
+export const MAX_STATUS_HISTORY_ENTRIES = 50;
+export const MAX_NOTIFICATION_EVENTS = 50;
