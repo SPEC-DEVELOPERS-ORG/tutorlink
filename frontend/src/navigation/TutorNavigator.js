@@ -4,6 +4,8 @@ import { View, Text, StyleSheet } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { AppButton } from '../components/AppButton';
 import { ChangePasswordScreen } from '../features/auth/screens/ChangePasswordScreen';
+import { RequestsListScreen } from '../features/requests/screens/RequestsListScreen';
+import { RequestDetailScreen } from '../features/requests/screens/RequestDetailScreen';
 import { tokens } from '../theme/tokens';
 
 const Stack = createNativeStackNavigator();
@@ -26,6 +28,10 @@ function TutorHome({ navigation }) {
       <Text style={styles.title}>Tutor Dashboard</Text>
       <Text style={styles.subtitle}>Welcome to TutorLink</Text>
       <AppButton
+        title="Incoming Requests"
+        onPress={() => navigation.navigate('RequestsList')}
+      />
+      <AppButton
         title="Change Password"
         variant="ghost"
         onPress={() => navigation.navigate('ChangePassword')}
@@ -44,6 +50,16 @@ export function TutorNavigator() {
   return (
     <Stack.Navigator>
       <Stack.Screen name="TutorHome" component={TutorHome} options={{ title: 'Home' }} />
+      <Stack.Screen
+        name="RequestsList"
+        component={RequestsListScreen}
+        options={{ title: 'Incoming Requests' }}
+      />
+      <Stack.Screen
+        name="RequestDetail"
+        component={RequestDetailScreen}
+        options={{ title: 'Request Details' }}
+      />
       <Stack.Screen
         name="ChangePassword"
         component={ChangePasswordScreen}

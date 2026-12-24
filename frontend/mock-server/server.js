@@ -449,6 +449,98 @@ server.post('/api/v1/requests', (req, res) => {
   return sendSuccess(res, created, 201);
 });
 
+function handleMockTransition(req, res, { allowedFrom, nextStatus, requiredRole }) {
+  const callerRole = currentMockUser?.role || 'parent';
+  const callerId = currentMockUser?.id || initialStore.activeParentId || 'mock-parent-001';
+  if (requiredRole && callerRole !== requiredRole) {
+    return sendError(res, 403, 'FORBIDDEN', 'You do not have permission for this action.');
+  }
+  const store = readRequestsFile();
+  const requests = Array.isArray(store.requests) ? store.requests : [];
+  const index = requests.findIndex(
+    (entry) =>
+      entry.id === req.params.id &&
+      (entry.parentId === callerId || entry.tutorId === callerId),
+  );
+  if (index === -1) {
+    return sendError(res, 404, 'RESOURCE_NOT_FOUND', 'Tutoring request not found.');
+  }
+  const current = requests[index];
+  if (!allowedFrom.includes(current.status)) {
+    return sendError(
+      res,
+      409,
+      'INVALID_STATE_TRANSITION',
+      'This request cannot make that status transition.',
+    );
+  }
+  const now = new Date().toISOString();
+  const updated = {
+    ...current,
+    status: nextStatus,
+    updatedAt: now,
+    statusHistory: [
+      ...(Array.isArray(current.statusHistory) ? current.statusHistory : []),
+      {
+        fromStatus: current.status,
+        toStatus: nextStatus,
+        actorType: callerRole,
+        actorUserId: callerId,
+        changedAt: now,
+      },
+    ],
+  };
+  store.requests[index] = updated;
+  writeRequestsFile(store);
+  return sendSuccess(res, updated);
+}
+
+server.get('/api/v1/requests/:id', (req, res) => {
+  const callerId = currentMockUser?.id || initialStore.activeParentId || 'mock-parent-001';
+  const store = readRequestsFile();
+  const request = (store.requests || []).find(
+    (entry) =>
+      entry.id === req.params.id &&
+      (entry.parentId === callerId || entry.tutorId === callerId),
+  );
+  if (!request) {
+    return sendError(res, 404, 'RESOURCE_NOT_FOUND', 'Tutoring request not found.');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  return sendSuccess(res, request);
+});
+
+server.patch('/api/v1/requests/:id/accept', (req, res) =>
+  handleMockTransition(req, res, {
+    allowedFrom: ['Pending'],
+    nextStatus: 'Accepted',
+    requiredRole: 'tutor',
+  }),
+);
+
+server.patch('/api/v1/requests/:id/decline', (req, res) =>
+  handleMockTransition(req, res, {
+    allowedFrom: ['Pending'],
+    nextStatus: 'Declined',
+    requiredRole: 'tutor',
+  }),
+);
+
+server.patch('/api/v1/requests/:id/withdraw', (req, res) =>
+  handleMockTransition(req, res, {
+    allowedFrom: ['Pending'],
+    nextStatus: 'Withdrawn',
+    requiredRole: 'parent',
+  }),
+);
+
+server.patch('/api/v1/requests/:id/cancel', (req, res) =>
+  handleMockTransition(req, res, {
+    allowedFrom: ['Accepted'],
+    nextStatus: 'Cancelled',
+  }),
+);
+
 // Optional helper for inspecting raw JSON mock data
 server.get('/mock-db', (req, res) => {
   return res.json({

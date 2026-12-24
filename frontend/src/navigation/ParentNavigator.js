@@ -8,6 +8,8 @@ import { ParentProfileScreen } from "../features/parent/screens/ParentProfileScr
 import { ParentProfileFormScreen } from "../features/parent/screens/ParentProfileFormScreen";
 import { ParentAccountScreen } from "../features/parent/screens/ParentAccountScreen";
 import { RequestSubmissionScreen } from "../features/request-form/screens/RequestSubmissionScreen";
+import { RequestsListScreen } from "../features/requests/screens/RequestsListScreen";
+import { RequestDetailScreen } from "../features/requests/screens/RequestDetailScreen";
 import { tokens } from "../theme/tokens";
 
 const Stack = createNativeStackNavigator();
@@ -36,6 +38,11 @@ function ParentHome({ navigation }) {
       <AppButton
         title="Request Tutoring"
         onPress={() => navigation.navigate("RequestSubmission")}
+      />
+      <AppButton
+        title="My Requests"
+        variant="secondary"
+        onPress={() => navigation.navigate("RequestsList")}
       />
       <AppButton
         title="Account Settings"
@@ -84,6 +91,16 @@ export function ParentNavigator() {
         name="RequestSubmission"
         component={RequestSubmissionScreen}
         options={{ title: "Request Tutoring" }}
+      />
+      <Stack.Screen
+        name="RequestsList"
+        component={RequestsListScreen}
+        options={{ title: "My Requests" }}
+      />
+      <Stack.Screen
+        name="RequestDetail"
+        component={RequestDetailScreen}
+        options={{ title: "Request Details" }}
       />
       <Stack.Screen
         name="ChangePassword"
