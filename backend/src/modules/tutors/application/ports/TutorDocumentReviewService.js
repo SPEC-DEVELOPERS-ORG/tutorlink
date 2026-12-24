@@ -1,6 +1,8 @@
 const requiredOperations = [
   'getTutorDocuments',
   'validatePendingDocumentChanges',
+  'markDocumentsSubmitted',
+  'scheduleRetentionAfterRevisionRejection',
   'applyApprovedDocumentChanges',
 ];
 
@@ -16,6 +18,8 @@ export function assertTutorDocumentReviewService(service) {
  *
  * getTutorDocuments(tutorId, { session }) -> [{ id, documentType, status, ...safeLifecycleFields }]
  * validatePendingDocumentChanges(tutorId, changes, { session }) -> void
+ * markDocumentsSubmitted(tutorId, documentIds, { submittedAt, session }) -> void
+ * scheduleRetentionAfterRevisionRejection(tutorId, documentIds, { decidedAt, session }) -> void
  * applyApprovedDocumentChanges(tutorId, changes, { session }) -> void
  *
  * Implementations must verify ownership, never return storage keys, and use the

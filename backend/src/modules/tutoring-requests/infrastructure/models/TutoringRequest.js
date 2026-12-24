@@ -12,6 +12,13 @@ const requestStatuses = [
   'Cancelled',
   'Completed',
 ];
+const requestNotificationEventTypes = [
+  'NewTutoringRequest',
+  'RequestAccepted',
+  'RequestDeclined',
+  'RequestWithdrawn',
+  'ArrangementCancelled',
+];
 
 const statusHistoryEntrySchema = new mongoose.Schema(
   {
@@ -24,6 +31,17 @@ const statusHistoryEntrySchema = new mongoose.Schema(
     },
     actorUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     changedAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false },
+);
+
+const notificationEventSchema = new mongoose.Schema(
+  {
+    eventType: { type: String, required: true, enum: requestNotificationEventTypes },
+    recipientUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    deduplicationKey: { type: String, required: true },
+    createdAt: { type: Date, required: true, default: Date.now },
+    deliveredAt: Date,
   },
   { _id: false },
 );
@@ -91,6 +109,14 @@ const tutoringRequestSchema = new mongoose.Schema(
         message: `Status history is limited to ${MAX_STATUS_HISTORY_ENTRIES} entries.`,
       },
     },
+    notificationEvents: {
+      type: [notificationEventSchema],
+      default: [],
+      validate: {
+        validator: (events) => events.length <= MAX_STATUS_HISTORY_ENTRIES,
+        message: `Notification event history is limited to ${MAX_STATUS_HISTORY_ENTRIES} entries.`,
+      },
+    },
   },
   { timestamps: true, optimisticConcurrency: true },
 );
@@ -126,6 +152,7 @@ const TutoringRequest = mongoose.models.TutoringRequest ??
 export {
   MAX_STATUS_HISTORY_ENTRIES,
   requestStatuses,
+  requestNotificationEventTypes,
   tutoringRequestSchema as TutoringRequestSchema,
 };
 export default TutoringRequest;

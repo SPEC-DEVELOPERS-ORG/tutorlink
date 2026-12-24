@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../../components/ui/Button';
 import FormField from '../../components/ui/FormField';
@@ -20,11 +20,6 @@ export default function ChangePasswordPage() {
   const [submitting, setSubmitting] = useState(false);
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [refreshingProfile, setRefreshingProfile] = useState(false);
-  const navigationTimer = useRef(null);
-
-  useEffect(() => () => {
-    if (navigationTimer.current) window.clearTimeout(navigationTimer.current);
-  }, []);
 
   function validate() {
     const nextErrors = {};
@@ -61,10 +56,7 @@ export default function ChangePasswordPage() {
       try {
         await refreshAdministrator();
         setRefreshingProfile(false);
-        navigationTimer.current = window.setTimeout(
-          () => navigate(ADMIN_ROUTES.OVERVIEW, { replace: true }),
-          600,
-        );
+        navigate(ADMIN_ROUTES.OVERVIEW, { replace: true });
       } catch (refreshError) {
         setRefreshingProfile(false);
         setApiError(

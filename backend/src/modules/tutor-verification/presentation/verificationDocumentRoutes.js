@@ -85,6 +85,7 @@ export default function createVerificationDocumentRoutes({
   });
 
   router.get('/me/documents', requireTutor, tutorRole, controller.listOwnDocuments);
+  router.get('/me/documents/:docId/content', requireTutor, tutorRole, controller.streamOwnDocument);
   router.post(
     '/me/documents',
     requireTutor,

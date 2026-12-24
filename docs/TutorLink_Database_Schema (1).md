@@ -262,7 +262,7 @@ Only the parent on a `Completed` request may create its single review. The Revie
 {
   "_id": "ObjectId",
   "userId": "ObjectId -> users (one recipient)",
-  "eventType": "String, enum (NewTutoringRequest, RequestAccepted, RequestDeclined, ArrangementCancelled, PendingRequestCancelledForTutorSuspension, SuspensionReviewOutcome, CompletionConfirmationRequested, CompletionRejected, CompletionConfirmedAutomatically, ReviewAvailable, TutorProfileApproved, TutorProfileRejected, TutorProfileChangesRequested, CredentialVerificationResult, WarningIssued, AccountSuspended)",
+  "eventType": "String, enum (NewTutoringRequest, RequestAccepted, RequestDeclined, RequestWithdrawn, ArrangementCancelled, PendingRequestCancelledForTutorSuspension, SuspensionReviewOutcome, CompletionConfirmationRequested, CompletionRejected, CompletionConfirmedAutomatically, ReviewAvailable, TutorProfileApproved, TutorProfileRejected, TutorProfileChangesRequested, CredentialVerificationResult, WarningIssued, AccountSuspended)",
   "message": "String (maximum 500 characters; no sensitive details)",
   "relatedResourceType": "tutoringRequest | tutorProfile | verificationDocument | review | user, optional",
   "relatedResourceId": "ObjectId, optional",
