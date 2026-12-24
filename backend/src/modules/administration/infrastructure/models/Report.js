@@ -4,8 +4,7 @@ import {
   assignReportHandlingLevel,
   reportReasonCategories,
 } from '../../domain/reportPolicy.js';
-
-const reportStatuses = ['Open', 'Under Review', 'Resolved', 'Dismissed'];
+import reportStatuses from '../../domain/reportStatus.js';
 
 const reportSchema = new mongoose.Schema(
   {

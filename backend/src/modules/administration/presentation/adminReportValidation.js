@@ -1,5 +1,5 @@
 import AdministrationError from '../domain/AdministrationError.js';
-import { reportStatuses } from '../infrastructure/models/Report.js';
+import reportStatuses from '../domain/reportStatus.js';
 
 const targetTypes = new Set(['user', 'review']);
 
