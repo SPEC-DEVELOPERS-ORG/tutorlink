@@ -10,12 +10,14 @@ const reportFields = [
   'resolutionNote',
   'isRetentionHoldActive',
   'retentionHoldReleasedAt',
+  'documentPreservationStatus',
+  'documentPreservationFailure',
   'createdAt',
   'updatedAt',
 ];
 
 function reportDto(report) {
-  return Object.fromEntries([
+  const dto = Object.fromEntries([
     ['id', report._id?.toString?.() ?? report.id],
     ...reportFields.map((field) => [
       field,
@@ -24,6 +26,22 @@ function reportDto(report) {
         : report[field],
     ]),
   ]);
+  if (report.documentPreservationFailure) {
+    const failure = report.documentPreservationFailure;
+    dto.documentPreservationFailure = {
+      reason: failure.reason,
+      occurredAt: failure.occurredAt,
+      followUpRequired: failure.followUpRequired,
+      fencedDocumentIds: (failure.fencedDocumentIds ?? []).map(String),
+      crossedDeletionBoundaryDocuments: (failure.crossedDeletionBoundaryDocuments ?? []).map((document) => ({
+        documentId: String(document.documentId),
+        storageState: document.storageState,
+        cleanupJobStatus: document.cleanupJobStatus,
+        cleanupOutcome: document.cleanupOutcome,
+      })),
+    };
+  }
+  return dto;
 }
 
 export default function createAdminReportQueryService({ Report }) {

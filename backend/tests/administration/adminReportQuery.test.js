@@ -35,6 +35,19 @@ function setup() {
             status: 'Open',
             createdAt: new Date('2026-12-01T00:00:00.000Z'),
             reporterUserId: 'private-reporter-id',
+            documentPreservationStatus: 'PartialFailure',
+            documentPreservationFailure: {
+              reason: 'RETENTION_DELETION_IN_PROGRESS',
+              occurredAt: new Date('2026-12-01T00:00:00.000Z'),
+              followUpRequired: true,
+              fencedDocumentIds: ['507f1f77bcf86cd799439015'],
+              crossedDeletionBoundaryDocuments: [{
+                documentId: '507f1f77bcf86cd799439016',
+                storageState: 'CleanupPending',
+                cleanupJobStatus: 'NeedsReview',
+                cleanupOutcome: 'RequiresReconciliation',
+              }],
+            },
           }];
         },
       };
@@ -65,6 +78,11 @@ test('administrator report listing filters, prioritizes, paginates, and returns 
   assert.equal(result.items[0].targetId, targetId);
   assert.equal(Object.hasOwn(result.items[0], 'reporterUserId'), false);
   assert.equal(Object.hasOwn(result.items[0], '_id'), false);
+  assert.equal(result.items[0].documentPreservationStatus, 'PartialFailure');
+  assert.equal(result.items[0].documentPreservationFailure.followUpRequired, true);
+  assert.deepEqual(result.items[0].documentPreservationFailure.fencedDocumentIds, ['507f1f77bcf86cd799439015']);
+  assert.equal(result.items[0].documentPreservationFailure.crossedDeletionBoundaryDocuments[0].documentId, '507f1f77bcf86cd799439016');
+  assert.equal(JSON.stringify(result).includes('storageKey'), false);
 });
 
 test('report listing filters use bounded pages and reject unsupported values', () => {
