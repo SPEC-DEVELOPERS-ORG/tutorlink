@@ -1,4 +1,5 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { BrandLogo } from '../components/BrandLogo';
 import { ChangePasswordScreen } from '../features/auth/screens/ChangePasswordScreen';
 import { TutorHomeScreen } from '../features/tutor-profile/screens/TutorHomeScreen';
 import { TutorProfileFormScreen } from '../features/tutor-profile/screens/TutorProfileFormScreen';
@@ -12,7 +13,14 @@ const Stack = createNativeStackNavigator();
 export function TutorNavigator() {
   return (
     <Stack.Navigator>
-      <Stack.Screen name="TutorHome" component={TutorHomeScreen} options={{ title: 'Home' }} />
+      <Stack.Screen
+        name="TutorHome"
+        component={TutorHomeScreen}
+        options={{
+          title: 'Home',
+          headerTitle: () => <BrandLogo variant="header" title="TutorLink" />,
+        }}
+      />
       <Stack.Screen name="TutorProfileForm" component={TutorProfileFormScreen} options={{ title: 'Tutor profile' }} />
       <Stack.Screen name="TutorDocuments" component={TutorDocumentsScreen} options={{ title: 'Documents' }} />
       <Stack.Screen name="TutorStatus" component={TutorStatusScreen} options={{ title: 'Review status' }} />

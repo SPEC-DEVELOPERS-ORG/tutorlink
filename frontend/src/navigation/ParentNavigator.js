@@ -3,6 +3,7 @@ import { useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useAuth } from "../context/AuthContext";
 import { AppButton } from "../components/AppButton";
+import { BrandLogo } from "../components/BrandLogo";
 import { ChangePasswordScreen } from "../features/auth/screens/ChangePasswordScreen";
 import { ParentProfileScreen } from "../features/parent/screens/ParentProfileScreen";
 import { ParentProfileFormScreen } from "../features/parent/screens/ParentProfileFormScreen";
@@ -29,6 +30,7 @@ function ParentHome({ navigation }) {
 
   return (
     <View style={styles.container}>
+      <BrandLogo variant="full" style={styles.logo} />
       <Text style={styles.title}>Parent Dashboard</Text>
       <Text style={styles.subtitle}>Welcome to TutorLink</Text>
       <AppButton
@@ -70,7 +72,10 @@ export function ParentNavigator() {
       <Stack.Screen
         name="ParentHome"
         component={ParentHome}
-        options={{ title: "Home" }}
+        options={{
+          title: "Home",
+          headerTitle: () => <BrandLogo variant="header" title="TutorLink" />,
+        }}
       />
       <Stack.Screen
         name="ParentProfile"
@@ -124,6 +129,10 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "700",
     color: tokens.colors.textPrimary,
+  },
+  logo: {
+    maxWidth: 280,
+    marginBottom: tokens.spacing.xs,
   },
   subtitle: {
     fontSize: 14,
