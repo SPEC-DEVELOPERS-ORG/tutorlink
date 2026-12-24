@@ -19,6 +19,8 @@ export default function TutorProfilesPage() {
   const [action, setAction] = useState(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [decisionStatusUnknown, setDecisionStatusUnknown] = useState(false);
+  const [checkingDecisionStatus, setCheckingDecisionStatus] = useState(false);
   const [notice, setNotice] = useState('');
 
   const loadSubmissions = useCallback(async () => {
@@ -41,11 +43,45 @@ export default function TutorProfilesPage() {
     setReason('');
     setActionError('');
     setNotice('');
+    setDecisionStatusUnknown(false);
     setAction({ entry, decision });
   }
 
+  async function reconcileDecisionStatus(entry) {
+    if (!entry?.submissionEventId) {
+      setActionError('This submission has no event ID, so its decision status cannot be confirmed. Reload the queue before retrying.');
+      setDecisionStatusUnknown(true);
+      return;
+    }
+
+    setCheckingDecisionStatus(true);
+    try {
+      const current = await getPendingTutorSubmissions();
+      if (!Array.isArray(current)) throw new Error('The tutor review endpoint did not return a submission array.');
+      setSubmissions(current);
+
+      const stillPending = current.some((submission) => (
+        String(profileId(submission)) === String(profileId(entry))
+        && String(submission.submissionEventId) === String(entry.submissionEventId)
+      ));
+      setDecisionStatusUnknown(false);
+      if (stillPending) {
+        setActionError('This submission is still pending. Review it again before retrying the decision.');
+      } else {
+        setAction(null);
+        setActionError('');
+        setNotice('This submission is no longer pending. The queue was refreshed; review any newer submission before acting.');
+      }
+    } catch {
+      setDecisionStatusUnknown(true);
+      setActionError('The decision result could not be confirmed. Check the submission status again before retrying.');
+    } finally {
+      setCheckingDecisionStatus(false);
+    }
+  }
+
   async function submitDecision() {
-    if (!action) return;
+    if (!action || decisionStatusUnknown || checkingDecisionStatus) return;
     const reasonRequired = action.decision !== 'approve';
     if (reasonRequired && !reason.trim()) return;
     setSaving(true);
@@ -61,8 +97,10 @@ export default function TutorProfilesPage() {
       setNotice('Tutor profile review decision was recorded.');
       setAction(null);
       await loadSubmissions();
-    } catch (requestError) {
-      setActionError(requestError.message || 'The profile decision was not recorded. Reload the submission before retrying.');
+    } catch {
+      setDecisionStatusUnknown(true);
+      setActionError('The decision response was interrupted. Checking whether the submission is still pending...');
+      await reconcileDecisionStatus(entry);
     } finally {
       setSaving(false);
     }
@@ -132,9 +170,15 @@ export default function TutorProfilesPage() {
         confirmLabel={action?.decision === 'approve' ? 'Approve profile' : action?.decision === 'reject' ? 'Reject submission' : 'Request corrections'}
         confirmVariant={action?.decision === 'approve' ? 'primary' : 'danger'}
         reason={reason} onReasonChange={setReason} requireReason={action?.decision !== 'approve'}
-        loading={saving} onCancel={() => setAction(null)} onConfirm={() => void submitDecision()}
+        loading={saving} confirmDisabled={decisionStatusUnknown || checkingDecisionStatus}
+        onCancel={() => setAction(null)} onConfirm={() => void submitDecision()}
       >
         {actionError ? <p className="management-error" role="alert">{actionError}</p> : null}
+        {decisionStatusUnknown ? (
+          <Button variant="secondary" loading={checkingDecisionStatus} disabled={checkingDecisionStatus} onClick={() => void reconcileDecisionStatus(action?.entry)}>
+            Check submission status
+          </Button>
+        ) : null}
       </ConfirmModal>
     </div>
   );
