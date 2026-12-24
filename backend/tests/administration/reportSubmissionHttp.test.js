@@ -61,6 +61,12 @@ function createTestServer({ limit = 5, reviewTargetError } = {}) {
         return { reviewId: input.reviewId };
       },
     },
+    reviewModeration: async () => ({ id: reviewId, moderationStatus: 'Hidden' }),
+    statistics: {
+      countUsers: async () => 0,
+      countApprovedTutors: async () => 0,
+      countRequests: async () => 0,
+    },
     documentService: {
       placeReportRetentionHold: async (input) => {
         calls.holds.push(input);

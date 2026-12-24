@@ -5,7 +5,6 @@ import createParentProfileModule from "./modules/parents/index.js";
 import createTutorProfileModule from "./modules/tutors/index.js";
 import createTutorVerificationModule from "./modules/tutor-verification/index.js";
 import createAdministrationModule from "./modules/administration/index.js";
-import createReviewsModule from "./modules/reviews/index.js";
 import createNotificationModule from "./modules/notifications/index.js";
 import createTutoringRequestModule from "./modules/tutoring-requests/index.js";
 import createReviewModule from "./modules/reviews/index.js";
@@ -50,15 +49,11 @@ const tutorProfileModule = createTutorProfileModule({
   authorizeRoles: authModule.authorizeRoles,
   documentService: tutorVerificationModule.service,
 });
-const reviewsModule = createReviewsModule();
-const administrationModule = createAdministrationModule({
+const reviewModule = createReviewModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
-  accounts: authModule.administrativeAccounts,
-  reviewReportTargets: reviewsModule.reportTargets,
-  documentService: tutorVerificationModule.service,
-  reportSubmissionRateLimiter: authModule.reportSubmissionRateLimiter,
-  withTransaction: withDatabaseTransaction,
+  updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
+  transactionRunner: withDatabaseTransaction,
 });
 const notificationModule = createNotificationModule();
 const tutoringRequestModule = createTutoringRequestModule({
@@ -67,11 +62,20 @@ const tutoringRequestModule = createTutoringRequestModule({
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   requestNotifications: notificationModule.requestNotifications,
 });
-const reviewModule = createReviewModule({
+const administrationModule = createAdministrationModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
-  updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
-  transactionRunner: withDatabaseTransaction,
+  accounts: authModule.administrativeAccounts,
+  reviewReportTargets: reviewModule.reportTargets,
+  reviewModeration: reviewModule.service.moderateReview,
+  statistics: {
+    countUsers: authModule.administrativeAccounts.countUsers,
+    countApprovedTutors: tutorProfileModule.countApprovedTutors,
+    countRequests: tutoringRequestModule.countRequests,
+  },
+  documentService: tutorVerificationModule.service,
+  reportSubmissionRateLimiter: authModule.reportSubmissionRateLimiter,
+  withTransaction: withDatabaseTransaction,
 });
 const app = createApp({
   isDatabaseConnected,
