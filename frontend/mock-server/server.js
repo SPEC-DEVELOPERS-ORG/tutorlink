@@ -94,15 +94,32 @@ function validateTutoringRequestBody(body) {
   return errors;
 }
 
+const VIRTUAL_ADAPTER_RE = /(virtual|vbox|vmware|hyper-v|wsl|docker|tap|tun|loopback|local area connection\*)/i;
+const WIFI_ADAPTER_RE = /(wi-?fi|wlan|wireless)/i;
+
+function isVirtualIp(address) {
+  return address.startsWith('192.168.56.') || address.startsWith('192.168.137.');
+}
+
 function getLocalLanIp() {
+  if (process.env.MOCK_SERVER_LAN_IP && process.env.MOCK_SERVER_LAN_IP.trim()) {
+    return process.env.MOCK_SERVER_LAN_IP.trim();
+  }
+
   const interfaces = os.networkInterfaces();
+  const candidates = [];
+
   for (const name of Object.keys(interfaces)) {
     for (const net of interfaces[name] || []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        return net.address;
-      }
+      if (net.family !== 'IPv4' || net.internal) continue;
+      if (VIRTUAL_ADAPTER_RE.test(name) || isVirtualIp(net.address)) continue;
+      candidates.push({ name, address: net.address });
     }
   }
+
+  const wifiCandidate = candidates.find((entry) => WIFI_ADAPTER_RE.test(entry.name));
+  if (wifiCandidate) return wifiCandidate.address;
+  if (candidates.length > 0) return candidates[0].address;
   return '127.0.0.1';
 }
 
@@ -197,15 +214,21 @@ function toPublicUser(user) {
   };
 }
 
-// Health check
-server.get('/api/v1/health', (req, res) => {
+// Health check (available at both /health and /api/v1/health)
+function handleHealthCheck(req, res) {
   return sendSuccess(res, {
     status: 'ok',
     mode: 'json-server-mock',
     simulated: true,
-    dataFile: 'src/mocks/data/parentProfiles.json',
+    dataFiles: [
+      'src/mocks/data/parentProfiles.json',
+      'src/mocks/data/tutoringRequests.json',
+    ],
   });
-});
+}
+
+server.get('/health', handleHealthCheck);
+server.get('/api/v1/health', handleHealthCheck);
 
 // ---------------------------------------------------------------------------
 // Mock Auth Endpoints (so R1 can be tested end-to-end without real backend)
@@ -553,7 +576,10 @@ server.listen(PORT, HOST, () => {
   const lanIp = getLocalLanIp();
   console.log('');
   console.log('TutorLink Mock API (JSON Server) is running!');
+  console.log(`  Listening on:     ${HOST}:${PORT}`);
   console.log(`  Data file:        ${DATA_FILE}`);
+  console.log(`  Health check:     http://localhost:${PORT}/health`);
+  console.log(`  Health (LAN):     http://${lanIp}:${PORT}/health`);
   console.log(`  Web / iOS Sim:    http://localhost:${PORT}/api/v1`);
   console.log(`  Android Emulator: http://10.0.2.2:${PORT}/api/v1`);
   console.log(`  Physical Device:  http://${lanIp}:${PORT}/api/v1`);
