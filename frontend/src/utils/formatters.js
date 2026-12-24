@@ -1,18 +1,32 @@
+function parseDateInput(value) {
+  if (typeof value === 'string') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      return new Date(year, month - 1, day);
+    }
+  }
+  return new Date(value);
+}
+
 export function formatDate(value, fallback = '—') {
   if (!value) return fallback;
-  const date = new Date(value);
+  const date = parseDateInput(value);
   if (Number.isNaN(date.getTime())) return fallback;
   return date.toLocaleDateString();
 }
 
 export function formatDateTime(value, fallback = '—') {
   if (!value) return fallback;
-  const date = new Date(value);
+  const date = parseDateInput(value);
   if (Number.isNaN(date.getTime())) return fallback;
   return date.toLocaleString();
 }
 
 export function formatCurrency(amount, currency = 'ETB', fallback = '—') {
+  if (amount === null || amount === undefined || amount === '') return fallback;
   const num = Number(amount);
   if (!Number.isFinite(num)) return fallback;
   const formatted = num.toLocaleString('en-US', {

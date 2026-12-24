@@ -14,7 +14,11 @@ export function ErrorState({
   return (
     <Card style={[styles.container, style]}>
       <View style={styles.content} accessibilityRole="alert">
-        <View style={styles.iconCircle}>
+        <View
+          style={styles.iconCircle}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
           <Ionicons name="alert-circle-outline" size={28} color={tokens.colors.error} />
         </View>
         {title ? <Text style={styles.title}>{title}</Text> : null}

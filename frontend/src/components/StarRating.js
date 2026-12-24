@@ -19,31 +19,54 @@ export function StarRating({
   return (
     <View
       style={[styles.row, style]}
+      accessible={!interactive}
       accessibilityRole={interactive ? 'radiogroup' : 'text'}
       accessibilityLabel={
         accessibilityLabel || `Rated ${clampedValue} out of ${max} stars`
       }
     >
       {stars.map((star) => {
-        const filled = star <= Math.round(clampedValue);
+        const roundedValue = Math.round(clampedValue);
+        const filled = star <= roundedValue;
+        const checked = star === roundedValue;
         const iconName = filled ? 'star' : 'star-outline';
         const iconColor = filled ? tokens.colors.warning : tokens.colors.borderStrong;
 
         if (!interactive) {
           return (
-            <View key={star} style={styles.star}>
+            <View
+              key={star}
+              style={styles.star}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
               <Ionicons name={iconName} size={size} color={iconColor} />
             </View>
           );
         }
 
+        const handleKeyDown = (event) => {
+          const key = event?.nativeEvent?.key;
+          if (key === ' ') {
+            event.preventDefault?.();
+            onChange(star);
+          } else if (key === 'ArrowRight' || key === 'ArrowUp') {
+            event.preventDefault?.();
+            onChange(Math.min(max, star + 1));
+          } else if (key === 'ArrowLeft' || key === 'ArrowDown') {
+            event.preventDefault?.();
+            onChange(Math.max(1, star - 1));
+          }
+        };
+
         return (
           <Pressable
             key={star}
             accessibilityRole="radio"
-            accessibilityState={{ selected: filled }}
+            accessibilityState={{ checked }}
             accessibilityLabel={`Rate ${star} out of ${max} stars`}
             onPress={() => onChange(star)}
+            onKeyDown={handleKeyDown}
             hitSlop={6}
             style={({ pressed }) => [styles.star, pressed && styles.pressed]}
           >
