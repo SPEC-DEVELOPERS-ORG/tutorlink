@@ -1,5 +1,5 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import React, { useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AdminLayout from './components/layout/AdminLayout';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import EmptyState from './components/ui/EmptyState';
@@ -12,8 +12,36 @@ import ChangePasswordPage from './features/auth/ChangePasswordPage';
 import DashboardOverviewPage from './features/overview/DashboardOverviewPage';
 
 function LoginRoute() {
-  const { isAuthenticated, loading, administrator, restoreError, refreshAdministrator } = useAuth();
+  const { isAuthenticated, loading, administrator, restoreError, refreshAdministrator, clearSession } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [retryError, setRetryError] = useState('');
+  const [invalidSession, setInvalidSession] = useState(false);
+
+  async function handleRetry() {
+    setRetryError('');
+    try {
+      await refreshAdministrator?.();
+      setInvalidSession(false);
+    } catch (error) {
+      const isInvalidSession =
+        error?.status === 401 ||
+        error?.code === 'UNAUTHORIZED' ||
+        error?.code === 'INVALID_SESSION' ||
+        error?.code === 'SESSION_EXPIRED' ||
+        error?.code === 'FORBIDDEN';
+
+      if (isInvalidSession) {
+        clearSession?.();
+        setInvalidSession(true);
+        navigate(ADMIN_ROUTES.LOGIN, { replace: true, state: null });
+        return;
+      }
+
+      setRetryError(error?.message || 'Unable to restore the administrator session.');
+    }
+  }
+
   if (loading) return null;
   if (isAuthenticated) {
     return (
@@ -27,23 +55,34 @@ function LoginRoute() {
       />
     );
   }
-  if (restoreError || location.state?.restoreError) {
+  if (invalidSession) return <AdminLoginPage />;
+  if (retryError || restoreError || location.state?.restoreError) {
     return (
       <main className="login-page">
         <section className="login-card" role="alert">
           <h1>Session restoration failed</h1>
           <p className="login-subtitle">
-            {restoreError || location.state?.restoreError}
+            {retryError || restoreError || location.state?.restoreError}
           </p>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => refreshAdministrator?.()}
+            onClick={() => void handleRetry()}
           >
             Retry
           </button>
         </section>
       </main>
+    );
+  }
+  if (location.state?.logoutUnconfirmed) {
+    return (
+      <>
+        <div className="login-alert" role="status">
+          You signed out on this device. The server did not confirm session revocation.
+        </div>
+        <AdminLoginPage />
+      </>
     );
   }
   return <AdminLoginPage />;

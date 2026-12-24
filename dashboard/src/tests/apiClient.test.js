@@ -38,4 +38,117 @@ describe('dashboard API client', () => {
       code: 'NETWORK_ERROR',
     });
   });
+
+  test('refreshes an expired session and retries the original request once', async () => {
+    dashboardSession.setAccessToken('expired-access-token');
+    dashboardSession.setCsrfToken('expired-csrf-token');
+
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.endsWith('/auth/refresh')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            success: true,
+            data: {
+              accessToken: 'renewed-access-token',
+              csrfToken: 'renewed-csrf-token',
+            },
+          }),
+          headers: new Headers(options.headers),
+        };
+      }
+      if (fetch.mock.calls.length === 1) {
+        return {
+          ok: false,
+          status: 401,
+          text: async () => JSON.stringify({
+            success: false,
+            code: 'AUTHENTICATION_REQUIRED',
+            message: 'Your session has expired.',
+          }),
+          headers: new Headers(options.headers),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ success: true, data: { id: 'admin-1' } }),
+        headers: new Headers(options.headers),
+      };
+    }));
+
+    await expect(apiRequest('/auth/me')).resolves.toMatchObject({
+      data: { id: 'admin-1' },
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  test('does not retry invalid-current-password responses', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({
+        success: false,
+        code: 'INVALID_CURRENT_PASSWORD',
+        message: 'The current password is incorrect.',
+      }),
+      headers: new Headers(),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiRequest('/users/me/password', {
+      method: 'PATCH',
+      body: '{}',
+    })).rejects.toMatchObject({
+      status: 401,
+      code: 'INVALID_CURRENT_PASSWORD',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('coordinates concurrent expired-session responses through one refresh', async () => {
+    dashboardSession.setAccessToken('expired-access-token');
+    dashboardSession.setCsrfToken('current-csrf-token');
+
+    let resolveRefresh;
+    const refreshResponse = new Promise((resolve) => { resolveRefresh = resolve; });
+    const fetchMock = vi.fn(async (url, options) => {
+      if (url.endsWith('/auth/refresh')) {
+        return refreshResponse;
+      }
+      if (options.headers.Authorization === 'Bearer expired-access-token') {
+        return {
+          ok: false,
+          status: 401,
+          text: async () => JSON.stringify({ code: 'AUTHENTICATION_REQUIRED' }),
+          headers: new Headers(),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ data: { ok: true } }),
+        headers: new Headers(),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const requests = [apiRequest('/auth/me'), apiRequest('/admin/statistics')];
+    await vi.waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(1));
+    const refreshCall = fetchMock.mock.calls.find(([url]) => url.endsWith('/auth/refresh'));
+    expect(refreshCall[1].headers['x-csrf-token']).toBe('current-csrf-token');
+    resolveRefresh({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        data: { accessToken: 'renewed-access-token', csrfToken: 'renewed-csrf-token' },
+      }),
+      headers: new Headers(),
+    });
+
+    await expect(Promise.all(requests)).resolves.toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
 });
