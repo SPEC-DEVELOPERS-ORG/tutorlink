@@ -1,8 +1,13 @@
+import { Router } from 'express';
 import AccountWarning from './infrastructure/models/AccountWarning.js';
 import AuditLog from './infrastructure/models/AuditLog.js';
+import Report from './infrastructure/models/Report.js';
 import createAdminAccountManagementService from './application/adminAccountManagementService.js';
+import createAdminReportQueryService from './application/adminReportQueryService.js';
 import createAdminAccountController from './presentation/adminAccountController.js';
 import createAdminAccountRoutes from './presentation/adminAccountRoutes.js';
+import createAdminReportController from './presentation/adminReportController.js';
+import createAdminReportRoutes from './presentation/adminReportRoutes.js';
 
 export default function createAdministrationModule({
   authenticate,
@@ -27,7 +32,15 @@ export default function createAdministrationModule({
     withTransaction,
   });
   const controller = createAdminAccountController({ service });
-  const routes = createAdminAccountRoutes({ controller, authenticate, authorizeRoles });
+  const reportService = createAdminReportQueryService({ Report: models.Report ?? Report });
+  const reportController = createAdminReportController({ service: reportService });
+  const routes = Router();
+  routes.use(createAdminAccountRoutes({ controller, authenticate, authorizeRoles }));
+  routes.use(createAdminReportRoutes({
+    controller: reportController,
+    authenticate,
+    authorizeRoles,
+  }));
 
-  return { routes, service, controller };
+  return { routes, service, controller, reportService, reportController };
 }

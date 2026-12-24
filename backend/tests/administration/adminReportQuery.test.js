@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import express from 'express';
+import test from 'node:test';
+
+import createAdminReportQueryService from '../../src/modules/administration/application/adminReportQueryService.js';
+import createAdminReportController from '../../src/modules/administration/presentation/adminReportController.js';
+import createAdminReportRoutes from '../../src/modules/administration/presentation/adminReportRoutes.js';
+import { reportListFilters } from '../../src/modules/administration/presentation/adminReportValidation.js';
+import AdministrationError from '../../src/modules/administration/domain/AdministrationError.js';
+import authorizeRoles from '../../src/modules/auth/presentation/middleware/authorizeRoles.js';
+import { handleAppError } from '../../src/app.js';
+
+const reportId = '507f1f77bcf86cd799439099';
+const targetId = '507f1f77bcf86cd799439012';
+
+function setup() {
+  const calls = {};
+  const Report = {
+    find(filter) {
+      calls.filter = filter;
+      return {
+        select(fields) { calls.select = fields; return this; },
+        sort(sort) { calls.sort = sort; return this; },
+        skip(skip) { calls.skip = skip; return this; },
+        limit(limit) { calls.limit = limit; return this; },
+        lean() { return this; },
+        async exec() {
+          return [{
+            _id: reportId,
+            targetType: 'user',
+            targetId,
+            reasonCategory: 'safety_concern',
+            handlingLevel: 2,
+            immediateChildSafetyRisk: false,
+            status: 'Open',
+            createdAt: new Date('2026-12-01T00:00:00.000Z'),
+            reporterUserId: 'private-reporter-id',
+          }];
+        },
+      };
+    },
+    countDocuments(filter) {
+      calls.countFilter = filter;
+      return { async exec() { return 9; } };
+    },
+  };
+  const service = createAdminReportQueryService({ Report });
+  return { calls, service };
+}
+
+test('administrator report listing filters, prioritizes, paginates, and returns safe DTOs', async () => {
+  const { calls, service } = setup();
+  const result = await service.listReports({ page: 2, limit: 5, status: 'Open', handlingLevel: 3 });
+
+  assert.deepEqual(calls.filter, { status: 'Open', handlingLevel: 3 });
+  assert.deepEqual(calls.countFilter, calls.filter);
+  assert.equal(calls.select, '-reporterUserId');
+  assert.deepEqual(calls.sort, { handlingLevel: -1, createdAt: 1, _id: 1 });
+  assert.equal(calls.skip, 5);
+  assert.equal(calls.limit, 5);
+  assert.equal(result.total, 9);
+  assert.equal(result.page, 2);
+  assert.equal(result.limit, 5);
+  assert.equal(result.items[0].id, reportId);
+  assert.equal(result.items[0].targetId, targetId);
+  assert.equal(Object.hasOwn(result.items[0], 'reporterUserId'), false);
+  assert.equal(Object.hasOwn(result.items[0], '_id'), false);
+});
+
+test('report listing filters use bounded pages and reject unsupported values', () => {
+  assert.deepEqual(reportListFilters({ status: 'Open', handlingLevel: '3', targetType: 'review' }), {
+    page: 1,
+    limit: 25,
+    status: 'Open',
+    handlingLevel: 3,
+    targetType: 'review',
+  });
+  for (const query of [
+    { page: '0' },
+    { limit: '101' },
+    { status: 'Unknown' },
+    { handlingLevel: '4' },
+    { targetType: 'tutor' },
+    { reporterUserId: '507f1f77bcf86cd799439011' },
+  ]) {
+    assert.throws(() => reportListFilters(query), AdministrationError, JSON.stringify(query));
+  }
+});
+
+test('report listing route requires administrator authorization', async (context) => {
+  const controller = createAdminReportController({
+    service: { async listReports() { return { items: [], total: 0, page: 1, limit: 25 }; } },
+  });
+  const app = express();
+  app.use('/api/v1/admin', createAdminReportRoutes({
+    controller,
+    authenticate: () => (request, response, next) => {
+      const role = request.get('x-test-role');
+      if (role) request.auth = { userId: '507f1f77bcf86cd799439011', role };
+      return next();
+    },
+    authorizeRoles,
+  }));
+  app.use(handleAppError);
+  const server = app.listen(0);
+  context.after(() => new Promise((resolve) => server.close(resolve)));
+
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/api/v1/admin/reports`;
+  const denied = await fetch(url, { headers: { 'x-test-role': 'parent' } });
+  const allowed = await fetch(url, { headers: { 'x-test-role': 'administrator' } });
+
+  assert.equal(denied.status, 403);
+  assert.equal(allowed.status, 200);
+});
