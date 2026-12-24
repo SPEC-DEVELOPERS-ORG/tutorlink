@@ -11,11 +11,11 @@ if (isProduction && useMocks) {
 let apiBaseUrl;
 if (normalized) {
   if (isProduction && !normalized.startsWith('https://')) {
-    throw new Error('EXPO_PUBLIC_API_BASE_URL must use https:// in production builds.');
+    throw new Error('EXPO_PUBLIC_API_BASE_URL must use HTTPS in production.');
   }
   apiBaseUrl = normalized;
 } else if (isProduction) {
-  throw new Error('EXPO_PUBLIC_API_BASE_URL is required in production builds.');
+  throw new Error('EXPO_PUBLIC_API_BASE_URL is required in production.');
 } else {
   apiBaseUrl = 'http://localhost:5000/api/v1';
 }

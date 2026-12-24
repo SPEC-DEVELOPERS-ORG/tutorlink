@@ -17,6 +17,22 @@ export default function createTutorProfileController({ tutorProfileService, tuto
       }
     },
 
+    async getPublicProfile(request, response, next) {
+      try {
+        const profile = await tutorSearchService.getPublicProfile(request.params.id);
+        if (!profile) {
+          return response.status(404).json({
+            success: false,
+            code: 'PROFILE_NOT_FOUND',
+            message: 'Tutor profile not found.',
+          });
+        }
+        return response.status(200).json({ success: true, data: profile });
+      } catch (error) {
+        return next(error);
+      }
+    },
+
     async getOwnProfile(request, response, next) {
       try {
         const profile = await tutorProfileService.getOwnProfile(authenticatedUserId(request));

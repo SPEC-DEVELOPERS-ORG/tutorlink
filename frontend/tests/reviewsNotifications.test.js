@@ -52,24 +52,24 @@ describe('R4 notificationLabels (verified backend enum)', () => {
   });
 });
 
-describe('R4 reviewsApi (current contract preserved pending B7 merge)', () => {
+describe('R4 reviewsApi', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  test('submitReview preserves existing POST path and trims optional comment', async () => {
+  test('submitReview posts the request id and trims optional comment', async () => {
     apiRequest.mockResolvedValueOnce({ id: 'rev-1' });
     await submitReview({ requestId: 'req-123', rating: 5, comment: '  Great tutor  ' });
-    expect(apiRequest).toHaveBeenCalledWith('/requests/req-123/review', {
+    expect(apiRequest).toHaveBeenCalledWith('/reviews', {
       method: 'POST',
-      body: { rating: 5, comment: 'Great tutor' },
+      body: { requestId: 'req-123', rating: 5, comment: 'Great tutor' },
     });
 
     apiRequest.mockResolvedValueOnce({ id: 'rev-2' });
     await submitReview({ requestId: 'req-456', rating: 4, comment: '   ' });
-    expect(apiRequest).toHaveBeenCalledWith('/requests/req-456/review', {
+    expect(apiRequest).toHaveBeenCalledWith('/reviews', {
       method: 'POST',
-      body: { rating: 4 },
+      body: { requestId: 'req-456', rating: 4 },
     });
   });
 

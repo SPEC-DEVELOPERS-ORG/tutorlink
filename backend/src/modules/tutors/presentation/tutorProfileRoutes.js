@@ -31,6 +31,7 @@ export default function createTutorProfileRoutes({
   }, controller.search);
 
   router.get('/me', requireAuthenticatedUser, tutorRole, controller.getOwnProfile);
+  router.get('/:id', requireAuthenticatedUser, requireParent, controller.getPublicProfile);
   router.post('/me', requireAuthenticatedUser, tutorRole, validateCreate, controller.createOwnProfile);
 
   return router;
