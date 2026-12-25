@@ -308,6 +308,7 @@ export default function createVerificationDocumentService({
           : statuses.length > 0 && statuses.every((value) => value === 'Verified')
             ? 'Verified'
             : 'Pending';
+      const credentialStatusChanged = tutor.credentialStatus !== credentialStatus;
 
       const profileUpdate = await TutorProfile.updateOne(
         { _id: tutor._id, credentialStatus: tutor.credentialStatus, __v: tutor.__v ?? null },
@@ -317,20 +318,23 @@ export default function createVerificationDocumentService({
       if ((profileUpdate.matchedCount ?? profileUpdate.modifiedCount ?? 0) !== 1) {
         fail('CREDENTIAL_STATUS_CONFLICT', 'The tutor credential status changed during review.', 409);
       }
-      if (changed) {
+      if (changed || credentialStatusChanged) {
         if (!AuditLog) throw new TypeError('An audit log is required for credential decisions.');
         await AuditLog.create([{
           actorUserId,
           tutorId: tutor._id,
-          action: `CREDENTIAL_DOCUMENT_REVIEW:${status.toUpperCase()}`,
-          targetType: 'VerificationDocument',
-          targetId: document._id,
+          action: changed
+            ? `CREDENTIAL_DOCUMENT_REVIEW:${status.toUpperCase()}`
+            : `CREDENTIAL_STATUS_RESTORED:${credentialStatus.toUpperCase()}`,
+          targetType: changed ? 'VerificationDocument' : 'TutorProfile',
+          targetId: changed ? document._id : tutor._id,
           outcome: 'Allowed',
           correlationId,
         }], { session });
       }
       return {
         changed,
+        credentialStatusChanged,
         documentId: String(document._id),
         documentStatus: status,
         credentialStatus,
@@ -338,7 +342,7 @@ export default function createVerificationDocumentService({
       };
     });
 
-    if (decision.changed) {
+    if (decision.changed || decision.credentialStatusChanged) {
       await notifications?.createBestEffort?.({
         userId: decision.userId,
         eventType: 'CredentialVerificationResult',
@@ -348,7 +352,7 @@ export default function createVerificationDocumentService({
         deduplicationKey: `credential-review:${normalizedDocumentId}:${correlationId}`,
       });
     }
-    const { userId, changed, ...result } = decision;
+    const { userId, changed, credentialStatusChanged, ...result } = decision;
     return result;
   }
 

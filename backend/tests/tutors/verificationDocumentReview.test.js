@@ -108,6 +108,25 @@ test('expired unheld rejected documents are excluded from the credential aggrega
   assert.equal(context.profile.credentialStatus, 'Verified');
 });
 
+test('a same-status document decision audits and notifies an aggregate credential restoration', async () => {
+  const context = setup();
+  context.profile.credentialStatus = 'Pending';
+  context.docs[0].status = 'Verified';
+
+  const result = await context.service.decideDocumentVerification({
+    tutorId: String(tutorId),
+    documentId: String(documentId),
+    actorUserId: String(adminId),
+    status: 'Verified',
+  });
+
+  assert.equal(result.documentStatus, 'Verified');
+  assert.equal(result.credentialStatus, 'Verified');
+  assert.equal(context.profile.credentialStatus, 'Verified');
+  assert.equal(context.audit.length, 1);
+  assert.equal(context.notifications.length, 1);
+});
+
 test('an administrator change request becomes the aggregate credential status', async () => {
   const context = setup();
   const result = await context.service.decideDocumentVerification({
@@ -184,6 +203,7 @@ test('a repeated document outcome still serializes the aggregate credential-stat
 
 test('repeating a document outcome is idempotent and does not enqueue another notification', async () => {
   const context = setup();
+  context.profile.credentialStatus = 'Verified';
   context.docs[0].status = 'Verified';
   const result = await context.service.decideDocumentVerification({
     tutorId: String(tutorId),
