@@ -189,7 +189,11 @@ export default function createTutoringRequestService({
       update.$unset = { completionPendingAt: 1, completionPendingBy: 1, completionAttemptId: 1 };
     }
     const updated = await TutoringRequest.findOneAndUpdate(
-      { _id: request._id, status: { $in: fromStatuses }, ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }) },
+      {
+        _id: request._id,
+        status: cancellation ? currentStatus : { $in: fromStatuses },
+        ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+      },
       update,
       { new: true, runValidators: true },
     ).exec();
