@@ -45,6 +45,11 @@ function matches(request, filter) {
   if (filter.notificationEvents?.$elemMatch && !(request.notificationEvents ?? []).some((event) =>
     Object.entries(filter.notificationEvents.$elemMatch).every(([key, value]) =>
       key === 'deliveredAt' && value === null ? event.deliveredAt == null : event[key] === value))) return false;
+  if (filter.completionPendingAt instanceof Date && new Date(request.completionPendingAt).getTime() !== filter.completionPendingAt.getTime()) return false;
+  if (filter.completionPendingBy?.$ne && String(request.completionPendingBy) === String(filter.completionPendingBy.$ne)) return false;
+  if (filter.completionPendingBy && !filter.completionPendingBy.$ne && String(request.completionPendingBy) !== String(filter.completionPendingBy)) return false;
+  const notificationCapacity = filter.$expr?.$lt?.[1];
+  if (notificationCapacity !== undefined && request.notificationEvents.length >= notificationCapacity) return false;
   if (filter.$or && !filter.$or.some((condition) =>
     Object.entries(condition).every(([key, value]) => String(request[key]) === String(value)))) return false;
   return true;
@@ -53,6 +58,7 @@ function matches(request, filter) {
 class MemoryRequest {
   static documents = [];
   static beforeUpdate = null;
+  static beforeFindOneAndUpdate;
 
   constructor(fields) {
     Object.assign(this, fields);
@@ -72,7 +78,20 @@ class MemoryRequest {
   }
 
   static findOne(filter) {
-    return { exec: async () => MemoryRequest.documents.find((request) => matches(request, filter)) ?? null };
+    let includeAddress = false;
+    const query = {
+      select: (fields) => {
+        if (String(fields).includes('+serviceAddress')) includeAddress = true;
+        return query;
+      },
+      exec: async () => {
+        const request = MemoryRequest.documents.find((item) => matches(item, filter)) ?? null;
+        if (!request || includeAddress) return request;
+        const { serviceAddress, ...safeRequest } = request;
+        return safeRequest;
+      },
+    };
+    return query;
   }
 
   static find(filter) {
@@ -107,15 +126,22 @@ class MemoryRequest {
         if (MemoryRequest.beforeUpdate) {
           const beforeUpdate = MemoryRequest.beforeUpdate;
           MemoryRequest.beforeUpdate = null;
-          beforeUpdate(filter, update);
+          await beforeUpdate(filter, update);
+        }
+        if (MemoryRequest.beforeFindOneAndUpdate) {
+          const beforeUpdate = MemoryRequest.beforeFindOneAndUpdate;
+          MemoryRequest.beforeFindOneAndUpdate = undefined;
+          await beforeUpdate(filter, update);
         }
         const request = MemoryRequest.documents.find((entry) => matches(entry, filter));
         if (!request) return null;
         Object.assign(request, update.$set ?? {});
         for (const [field, value] of Object.entries(update.$push ?? {})) {
           if (field === 'statusHistory' || field === 'notificationEvents') {
-            if (value?.$each) request[field].push(...value.$each);
-            else request[field].push(value);
+            request[field].push(...(value.$each ?? [value]));
+            if (Number.isInteger(value.$slice)) request[field] = value.$slice < 0
+              ? request[field].slice(value.$slice)
+              : request[field].slice(0, value.$slice);
           }
         }
         for (const field of Object.keys(update.$unset ?? {})) delete request[field];
@@ -132,6 +158,13 @@ class MemoryRequest {
           if (request) request.notificationRetryAt = update.$set.notificationRetryAt;
           return;
         }
+        if (update.$pull?.notificationEvents) {
+          const request = MemoryRequest.documents.find((entry) => String(entry._id) === String(filter._id));
+          if (request) {
+            request.notificationEvents = request.notificationEvents.filter((event) => !event.deliveredAt);
+          }
+          return;
+        }
         const request = MemoryRequest.documents.find((entry) =>
           String(entry._id) === String(filter._id) &&
           entry.notificationEvents.some((event) => event.deduplicationKey === filter.notificationEvents.$elemMatch.deduplicationKey && !event.deliveredAt));
@@ -144,25 +177,54 @@ class MemoryRequest {
   }
 }
 
-function setup({ eligible = true, failNotifications = false, now = () => new Date('2026-12-23T10:00:00.000Z') } = {}) {
+function setup({ eligible = true, failNotifications = false, failAudit = false, now = () => new Date('2026-12-23T10:00:00.000Z') } = {}) {
   MemoryRequest.documents = [];
+  MemoryRequest.beforeUpdate = null;
+  MemoryRequest.beforeFindOneAndUpdate = undefined;
   const delivered = [];
   const auditEntries = [];
+  const audits = [];
   let shouldFailNotifications = failNotifications;
+  let shouldFailAudit = failAudit;
   const service = createTutoringRequestService({
     TutoringRequest: MemoryRequest,
     getTutorEligibility: async (id) => eligible && String(id) === tutorId ? { userId: tutorId } : null,
+    getRequestContactDetails: async (id) => {
+      if (String(id) === parentId) return { fullName: 'Parent Example', accountStatus: 'active', phoneNumber: '+251911111111' };
+      if (String(id) === tutorId) return { fullName: 'Tutor Example', accountStatus: 'active', phoneNumber: '+251922222222' };
+      return null;
+    },
+    AuditLog: {
+      create: async (records, options) => {
+        if (shouldFailAudit) throw new Error('audit unavailable');
+        const entries = Array.isArray(records) ? records : [records];
+        audits.push(...entries);
+        auditEntries.push(...entries);
+        return { options };
+      },
+    },
+    getRequestContactDetails: async (id) => {
+      if (String(id) === parentId) return { fullName: 'Parent Example', accountStatus: 'active', phoneNumber: '+251911111111' };
+      if (String(id) === tutorId) return { fullName: 'Tutor Example', accountStatus: 'active', phoneNumber: '+251922222222' };
+      return null;
+    },
     notifications: {
       create: async (event) => {
         if (shouldFailNotifications) throw new Error('temporary notification failure');
         delivered.push(event);
       },
     },
-    AuditLog: { create: async (records) => { auditEntries.push(...records); } },
     withDatabaseTransaction: async (work) => work({}),
     now,
   });
-  return { service, delivered, auditEntries, setNotificationFailure: (value) => { shouldFailNotifications = value; } };
+  return {
+    service,
+    delivered,
+    audits,
+    auditEntries,
+    setNotificationFailure: (value) => { shouldFailNotifications = value; },
+    setAuditFailure: (value) => { shouldFailAudit = value; },
+  };
 }
 
 const submission = {
@@ -230,6 +292,121 @@ test('parent can withdraw Pending, parties can cancel Accepted, and terminal tra
   assert.equal(cancelled.status, 'Cancelled');
   assert.equal(cancelled.cancelledBy, 'tutor');
   assert.ok(cancelled.cancelledAt instanceof Date);
+});
+
+test('either party may cancel during Completion Pending and the pending confirmation is cleared', async () => {
+  const { service } = setup();
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  await service.requestCompletion(pending.id, parentId, 'parent');
+
+  const cancelled = await service.cancelRequest(pending.id, tutorId, 'tutor');
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  assert.equal(cancelled.status, 'Cancelled');
+  assert.equal(record.completionPendingAt, undefined);
+  assert.equal(record.completionPendingBy, undefined);
+});
+
+test('cancellation retries with the current status when completion starts concurrently', async () => {
+  const { service } = setup();
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+
+  MemoryRequest.beforeFindOneAndUpdate = async () => {
+    record.status = 'Completion Pending';
+    record.completionPendingAt = new Date('2026-12-23T10:01:00.000Z');
+    record.completionPendingBy = parentId;
+    record.statusHistory.push({
+      fromStatus: 'Accepted',
+      toStatus: 'Completion Pending',
+      actorType: 'parent',
+      actorUserId: parentId,
+      changedAt: record.completionPendingAt,
+    });
+  };
+
+  const cancelled = await service.cancelRequest(pending.id, tutorId, 'tutor');
+  assert.equal(cancelled.status, 'Cancelled');
+  assert.equal(record.statusHistory.at(-1).fromStatus, 'Completion Pending');
+  assert.equal(record.statusHistory.at(-1).toStatus, 'Cancelled');
+});
+
+test('compacting delivered notifications preserves every undelivered event', async () => {
+  const { service } = setup({ failNotifications: true });
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  record.notificationEvents.push({
+    eventType: 'RequestAccepted',
+    recipientUserId: parentId,
+    deduplicationKey: 'already-delivered',
+    deliveredAt: new Date('2026-12-23T09:59:00.000Z'),
+  });
+  await service.requestCompletion(pending.id, parentId, 'parent');
+
+  assert.deepEqual(
+    record.notificationEvents.map((event) => event.eventType),
+    ['NewTutoringRequest', 'RequestAccepted', 'CompletionConfirmationRequested'],
+  );
+  assert.ok(record.notificationEvents.every((event) => !event.deliveredAt));
+  assert.ok(record.notificationEvents.every((event) => event.deduplicationKey !== 'already-delivered'));
+});
+
+test('a delivered event is compacted before a full-array append', async () => {
+  const { service } = setup({ failNotifications: true });
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  while (record.notificationEvents.length < 50) {
+    record.notificationEvents.push({
+      eventType: 'RequestAccepted',
+      recipientUserId: parentId,
+      deduplicationKey: `pending-${record.notificationEvents.length}`,
+    });
+  }
+  const oldestPendingKey = record.notificationEvents[0].deduplicationKey;
+
+  record.notificationEvents[1].deliveredAt = new Date('2026-12-23T09:59:00.000Z');
+
+  await service.requestCompletion(pending.id, parentId, 'parent');
+
+  assert.ok(record.notificationEvents.some((event) => event.deduplicationKey === oldestPendingKey));
+  assert.equal(record.notificationEvents.length, 50);
+  assert.equal(record.status, 'Completion Pending');
+});
+
+test('request details reveal the other party phone and address only while access is active and audit address reads first', async () => {
+  const { service, audits } = setup();
+  const pending = await service.createRequest(parentId, submission);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  record.serviceAddress = 'Synthetic address, Jimma';
+  const waiting = await service.getRequest(pending.id, parentId, 'parent');
+  assert.deepEqual(waiting.otherParty, { fullName: 'Tutor Example' });
+  assert.equal(Object.hasOwn(waiting, 'serviceAddress'), false);
+
+  await service.acceptRequest(pending.id, tutorId);
+  const detail = await service.getRequest(pending.id, parentId, 'parent');
+
+  assert.deepEqual(detail.otherParty, {
+    fullName: 'Tutor Example',
+    phoneNumber: '+251922222222',
+  });
+  assert.equal(detail.serviceAddress, 'Synthetic address, Jimma');
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].action, 'REQUEST_SERVICE_ADDRESS_READ');
+  assert.equal(audits[0].targetId, record._id);
+  assert.equal(Object.hasOwn(audits[0], 'serviceAddress'), false);
+});
+
+test('address access fails closed when the required audit write fails', async () => {
+  const { service } = setup({ failAudit: true });
+  const pending = await service.createRequest(parentId, submission);
+  await service.acceptRequest(pending.id, tutorId);
+  const record = MemoryRequest.documents.find((item) => String(item._id) === pending.id);
+  record.serviceAddress = 'Synthetic address, Jimma';
+
+  await assert.rejects(service.getRequest(pending.id, parentId, 'parent'), /audit unavailable/);
 });
 
 test('a failed notification remains pending and is retried on a later request read', async () => {
@@ -510,8 +687,8 @@ test('completed notification retries get a separate batch allowance when due req
 });
 
 test('repeated notification failures rotate through completed requests', async () => {
-  let tick = new Date('2026-12-23T10:00:00.000Z').getTime();
-  const state = setup({ failNotifications: true, now: () => new Date(tick++) });
+  const current = new Date('2026-12-23T10:00:00.000Z');
+  const state = setup({ failNotifications: true, now: () => current });
   const first = await state.service.createRequest(parentId, submission);
   const firstRecord = MemoryRequest.documents.find((item) => String(item._id) === first.id);
   firstRecord.status = 'Completed';
@@ -520,6 +697,7 @@ test('repeated notification failures rotate through completed requests', async (
   secondRecord.status = 'Completed';
 
   await state.service.runAutomaticCompletionBatch({ limit: 1 });
+  assert.ok(firstRecord.notificationRetryAt > secondRecord.notificationRetryAt);
   await state.service.runAutomaticCompletionBatch({ limit: 1 });
 
   assert.ok(firstRecord.notificationRetryAt instanceof Date);

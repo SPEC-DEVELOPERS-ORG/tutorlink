@@ -317,6 +317,19 @@ Responsible for:
 
 Exact state transitions and endpoint paths belong to the tutoring-request module contract.
 
+The request lifecycle endpoints are:
+
+| Method | Endpoint | Responsibility |
+| --- | --- | --- |
+| GET | `/requests/:id` | Retrieve an owned request and any contact details currently permitted by its status. |
+| PATCH | `/requests/:id/complete` | Move an Accepted arrangement to Completion Pending. Either request party may start it. |
+| PATCH | `/requests/:id/complete/confirm` | Confirm a pending completion as the party who did not start it. |
+| PATCH | `/requests/:id/complete/reject` | Reject a pending completion and return the arrangement to Accepted. |
+
+For `GET /requests/:id`, the response may include `otherParty: { fullName, phoneNumber? }` and, when set, a top-level `serviceAddress`. The other party's name remains available to request parties after the arrangement ends. The phone number and service address are returned only while the request status is `Accepted` or `Completion Pending`; the phone number is omitted for a deactivated account. Request lists never include phone numbers or service addresses. The detail response uses `Cache-Control: no-store`. Every service-address read is audited before the response is returned; if the audit write fails, the read is denied.
+
+Only the other party may confirm or reject a completion request. Rejection returns the arrangement to `Accepted` and clears the current completion timestamp and initiator, so a later completion request starts a new seven-day period. Either party may cancel while the status is `Accepted` or `Completion Pending`; cancellation ends contact access. Automatic-completion eligibility begins after seven full days from the current `completionPendingAt` timestamp. Anwar's A8 scheduled-process task owns invoking automatic completion and clearing service addresses after the retention period; B6 owns the completion eligibility and contact-access rules.
+
 ### 6.5 Reviews
 
 Responsible for:

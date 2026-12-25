@@ -114,6 +114,20 @@ export default function createAuthModule({
     sameSite: normalizedSameSite,
   };
   const userRepository = new MongoAuthUserRepository({ User: UserModel });
+  async function getRequestContactDetails(userId) {
+    const account = await UserModel.findById(userId)
+      .select('+phoneNumber fullName status')
+      .lean()
+      .exec();
+    if (!account) return null;
+    return {
+      fullName: account.fullName,
+      accountStatus: account.status,
+      ...(account.status === 'deactivated' || !account.phoneNumber
+        ? {}
+        : { phoneNumber: account.phoneNumber }),
+    };
+  }
   const sessionRepository = new MongoAuthenticationSessionRepository({
     AuthenticationSession: AuthenticationSessionModel,
   });
@@ -229,6 +243,7 @@ export default function createAuthModule({
       passwordRateLimiter: rateLimiters.password,
     }),
     revokeUserSessions,
+    getRequestContactDetails,
     administrativeAccounts,
     reportSubmissionRateLimiter: rateLimiters.reportSubmission,
     authenticate,

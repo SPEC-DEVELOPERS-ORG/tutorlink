@@ -1,7 +1,16 @@
-import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import TutoringRequestError from '../domain/TutoringRequestError.js';
-import { MAX_STATUS_HISTORY_ENTRIES } from '../infrastructure/models/TutoringRequest.js';
+import {
+  canDecideCompletion,
+  canStartCompletion,
+  COMPLETION_CONFIRMATION_WINDOW_MS,
+} from '../domain/completionRules.js';
+import { canReadAccountPhoneNumber, canReadRequestContactDetails } from '../domain/requestAccessRules.js';
+import {
+  MAX_NOTIFICATION_EVENTS,
+  MAX_STATUS_HISTORY_ENTRIES,
+} from '../domain/requestLimits.js';
 
 const requestInputFields = [
   'learnerGradeLevel',
@@ -27,7 +36,6 @@ const notificationDetails = {
   ReviewAvailable: 'You can now leave a review for this tutoring arrangement.',
 };
 
-const COMPLETION_RESPONSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_AUTOMATIC_COMPLETION_BATCH = 100;
 
 function fail(code, message, statusCode = 400, errors) {
@@ -52,6 +60,10 @@ function plainArray(values) {
 
 function exactArrayCondition(values) {
   return values.length ? values : { $in: [[], null] };
+}
+
+function appendBounded(push, field, value, limit) {
+  push[field] = { $each: [value], $slice: -limit };
 }
 
 function requestDto(request) {
@@ -120,17 +132,19 @@ function validateSubmission(input) {
 export default function createTutoringRequestService({
   TutoringRequest,
   getTutorEligibility,
-  notifications,
+  getRequestContactDetails,
   AuditLog,
+  notifications,
   withDatabaseTransaction,
   now = () => new Date(),
 }) {
   async function dispatchPendingNotifications(request) {
     const pending = (request.notificationEvents ?? []).filter((event) => !event.deliveredAt);
     if (pending.length) {
+      const previousRetryAt = new Date(request.notificationRetryAt ?? 0).getTime();
       await TutoringRequest.updateOne(
         { _id: request._id },
-        { $set: { notificationRetryAt: now() } },
+        { $set: { notificationRetryAt: new Date(Math.max(now().getTime(), previousRetryAt + 1)) } },
       ).exec();
     }
     for (const event of pending) {
@@ -176,12 +190,24 @@ export default function createTutoringRequestService({
     };
   }
 
-  async function getOwnedRequest(requestId, userId) {
+  async function prepareNotificationAppend(request) {
+    await dispatchPendingNotifications(request);
+    await TutoringRequest.updateOne(
+      { _id: request._id },
+      { $pull: { notificationEvents: { deliveredAt: { $exists: true } } } },
+    ).exec();
+  }
+
+  async function getOwnedRequest(requestId, userId, { includeAddress = false, status } = {}) {
     if (!mongoose.isValidObjectId(requestId)) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
-    const request = await TutoringRequest.findOne({
+    const filter = {
       _id: requestId,
       $or: [{ parentId: userId }, { tutorId: userId }],
-    }).exec();
+      ...(status ? { status } : {}),
+    };
+    let query = TutoringRequest.findOne(filter);
+    if (includeAddress) query = query.select('+serviceAddress');
+    const request = await query.exec();
     if (!request) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
     return request;
   }
@@ -194,26 +220,30 @@ export default function createTutoringRequestService({
     }
     const currentStatus = request.status;
     if (!fromStatuses.includes(currentStatus)) fail('INVALID_STATE_TRANSITION', 'This request cannot make that status transition.', 409);
+    if (notificationEventType) await prepareNotificationAppend(request);
     const changedAt = now();
     const update = {
       $set: { status: toStatus, ...(cancellation ? { cancelledBy: role, cancelledAt: changedAt } : {}) },
       $push: {
         statusHistory: {
-          fromStatus: currentStatus,
-          toStatus,
-          actorType: role,
-          actorUserId: userId,
-          changedAt,
+          $each: [{
+            fromStatus: currentStatus,
+            toStatus,
+            actorType: role,
+            actorUserId: userId,
+            changedAt,
+          }],
+          $slice: -MAX_STATUS_HISTORY_ENTRIES,
         },
       },
     };
     if (notificationEventType) {
-      update.$push.notificationEvents = addNotificationEvent(
+      appendBounded(update.$push, 'notificationEvents', addNotificationEvent(
         notificationEventType,
         role === 'parent' ? request.tutorId : request.parentId,
         request._id,
         `${toStatus.toLowerCase().replaceAll(' ', '-')}-${changedAt.getTime()}`,
-      );
+      ), MAX_NOTIFICATION_EVENTS);
     }
     if (cancellation) {
       update.$unset = { completionPendingAt: 1, completionPendingBy: 1, completionAttemptId: 1 };
@@ -246,6 +276,14 @@ export default function createTutoringRequestService({
 
   async function transitionCompletion({ requestId, userId, role, action, completionAttemptId: suppliedAttemptId }) {
     const request = await getOwnedRequest(requestId, userId);
+    const canProceed = action === 'request'
+      ? canStartCompletion(request.status)
+      : canDecideCompletion({ status: request.status, completionPendingBy: request.completionPendingBy, userId });
+    if (!canProceed) {
+      fail('INVALID_STATE_TRANSITION', action === 'request'
+        ? 'Only an accepted arrangement can enter completion confirmation.'
+        : 'Only the other party may decide a pending completion.', 409);
+    }
     const changedAt = now();
     const completionAttemptId = action === 'request' ? randomUUID() : getCompletionAttemptId(request);
     if (action !== 'request' && (typeof suppliedAttemptId !== 'string' || !suppliedAttemptId.trim())) {
@@ -269,12 +307,6 @@ export default function createTutoringRequestService({
         role === 'parent' ? request.tutorId : request.parentId, request._id, `completion-requested-${completionAttemptId}`, completionAttemptId)];
     } else {
       requiredStatus = 'Completion Pending';
-      if (!request.completionPendingBy || !completionAttemptId) {
-        fail('INVALID_STATE_TRANSITION', 'The completion request is missing its initiating party.', 409);
-      }
-      if (String(request.completionPendingBy) === String(userId)) {
-        fail('INVALID_STATE_TRANSITION', 'The other party must respond to the completion request.', 409);
-      }
       const originalRequester = request.completionPendingBy;
       nextStatus = action === 'confirm' ? 'Completed' : 'Accepted';
       newEvents = action === 'confirm'
@@ -294,7 +326,7 @@ export default function createTutoringRequestService({
     let pendingEvents = notificationEvents
       .filter((event) => !event.deliveredAt)
       .map((event) => ({ ...event, createdAt: event.createdAt ?? changedAt }));
-    if (pendingEvents.length + newEvents.length > MAX_STATUS_HISTORY_ENTRIES) {
+    if (pendingEvents.length + newEvents.length > MAX_NOTIFICATION_EVENTS) {
       await dispatchPendingNotifications(request);
       const refreshed = await getOwnedRequest(requestId, userId);
       statusHistory = plainArray(refreshed.statusHistory);
@@ -302,7 +334,7 @@ export default function createTutoringRequestService({
       pendingEvents = notificationEvents
         .filter((event) => !event.deliveredAt)
         .map((event) => ({ ...event, createdAt: event.createdAt ?? changedAt }));
-      if (pendingEvents.length + newEvents.length > MAX_STATUS_HISTORY_ENTRIES) {
+      if (pendingEvents.length + newEvents.length > MAX_NOTIFICATION_EVENTS) {
         fail('INVALID_STATE_TRANSITION', 'Pending notifications must be delivered before this completion transition can continue.', 409);
       }
     }
@@ -346,7 +378,7 @@ export default function createTutoringRequestService({
       fail('VALIDATION_FAILED', `Batch limit must be an integer from 1 to ${MAX_AUTOMATIC_COMPLETION_BATCH}.`);
     }
     const completedAt = now();
-    const cutoff = new Date(completedAt.getTime() - COMPLETION_RESPONSE_WINDOW_MS);
+    const cutoff = new Date(completedAt.getTime() - COMPLETION_CONFIRMATION_WINDOW_MS);
     const dueRequests = await TutoringRequest.find({
       status: 'Completion Pending',
       completionPendingAt: { $lte: cutoff },
@@ -372,7 +404,7 @@ export default function createTutoringRequestService({
         addNotificationEvent('CompletionConfirmedAutomatically', latest.tutorId, latest._id, `auto-completed-${completionAttemptId}`),
         addNotificationEvent('ReviewAvailable', latest.parentId, latest._id, `review-available-auto-completed-${completionAttemptId}`),
       ];
-      if (pendingEvents.length + newEvents.length > MAX_STATUS_HISTORY_ENTRIES) continue;
+      if (pendingEvents.length + newEvents.length > MAX_NOTIFICATION_EVENTS) continue;
       if (typeof withDatabaseTransaction !== 'function' || !AuditLog) {
         throw new TypeError('Automatic completion requires transactional audit logging.');
       }
@@ -465,10 +497,48 @@ export default function createTutoringRequestService({
     };
   }
 
-  async function getRequest(requestId, userId) {
-    const request = await getOwnedRequest(requestId, userId);
+  async function getRequest(requestId, userId, role) {
+    let request = await getOwnedRequest(requestId, userId);
+    if (canReadRequestContactDetails(request.status)) {
+      try {
+        request = await getOwnedRequest(requestId, userId, {
+          includeAddress: true,
+          status: request.status,
+        });
+      } catch (error) {
+        if (error?.statusCode !== 404) throw error;
+        request = await getOwnedRequest(requestId, userId);
+      }
+    }
     await dispatchPendingNotifications(request);
-    return requestDto(request);
+    const result = requestDto(request);
+    const otherPartyId = role === 'parent' ? request.tutorId : request.parentId;
+    const otherParty = await getRequestContactDetails(otherPartyId);
+    if (otherParty) {
+      result.otherParty = { fullName: otherParty.fullName };
+      if (
+        canReadRequestContactDetails(request.status) &&
+        canReadAccountPhoneNumber(otherParty.accountStatus) &&
+        otherParty.phoneNumber
+      ) {
+        result.otherParty.phoneNumber = otherParty.phoneNumber;
+      }
+    }
+    if (
+      canReadRequestContactDetails(request.status) &&
+      request.serviceAddress != null
+    ) {
+      await AuditLog.create({
+        actorUserId: userId,
+        action: 'REQUEST_SERVICE_ADDRESS_READ',
+        targetType: 'tutoringRequest',
+        targetId: request._id,
+        outcome: 'success',
+        correlationId: randomUUID(),
+      });
+      result.serviceAddress = request.serviceAddress;
+    }
+    return result;
   }
 
   async function acceptRequest(requestId, userId) {
@@ -486,7 +556,6 @@ export default function createTutoringRequestService({
   async function cancelRequest(requestId, userId, role) {
     return transition({ requestId, userId, role, fromStatuses: ['Accepted', 'Completion Pending'], toStatus: 'Cancelled', notificationEventType: 'ArrangementCancelled', cancellation: true });
   }
-
   return {
     createRequest,
     listOwnRequests,

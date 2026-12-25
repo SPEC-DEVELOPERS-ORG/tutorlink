@@ -32,7 +32,7 @@ export default function createTutoringRequestController({ service }) {
         return next(error);
       }
     },
-    get: respond((request) => service.getRequest(request.params.id, request.auth.userId)),
+    get: respond((request) => service.getRequest(request.params.id, request.auth.userId, request.auth.role)),
     accept: respond((request) => service.acceptRequest(request.params.id, request.auth.userId)),
     decline: respond((request) => service.declineRequest(request.params.id, request.auth.userId)),
     withdraw: respond((request) => service.withdrawRequest(request.params.id, request.auth.userId)),
@@ -44,5 +44,6 @@ export default function createTutoringRequestController({ service }) {
     rejectCompletion: respond((request) => service.rejectCompletion(
       request.params.id, request.auth.userId, request.auth.role, request.body?.completionAttemptId,
     )),
+    complete: respond((request) => service.requestCompletion(request.params.id, request.auth.userId, request.auth.role)),
   };
 }
