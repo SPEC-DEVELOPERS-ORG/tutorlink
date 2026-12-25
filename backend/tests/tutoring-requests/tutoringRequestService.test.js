@@ -306,6 +306,30 @@ test('automatic completion processes an older pending attempt without an attempt
   assert.equal(due.status, 'Completed');
 });
 
+test('the scheduler retries retained completion notifications for already-completed requests', async () => {
+  const current = new Date('2026-12-23T10:00:00.000Z');
+  const state = setup({ now: () => current });
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const due = MemoryRequest.documents[0];
+  due.completionPendingAt = new Date(current.getTime() - 7 * 24 * 60 * 60 * 1000);
+  state.setNotificationFailure(true);
+  await state.service.runAutomaticCompletionBatch();
+  const autoEvents = due.notificationEvents.filter((event) => event.eventType === 'CompletionConfirmedAutomatically' ||
+    event.eventType === 'ReviewAvailable').map((event) => event.deduplicationKey);
+  assert.equal(due.status, 'Completed');
+  assert.equal(autoEvents.length, 3);
+  assert.ok(autoEvents.every((key) => due.notificationEvents.some((event) => event.deduplicationKey === key && !event.deliveredAt)));
+
+  state.setNotificationFailure(false);
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 1, completed: 0 });
+  assert.deepEqual(state.delivered.slice(-3).map((event) => event.deduplicationKey), autoEvents);
+  assert.ok(due.notificationEvents.filter((event) => autoEvents.includes(event.deduplicationKey))
+    .every((event) => event.deliveredAt instanceof Date));
+  assert.equal(completionPending.status, 'Completion Pending');
+});
+
 test('request lists are owner-scoped and return effective pagination metadata', async () => {
   const { service } = setup();
   await service.createRequest(parentId, submission);

@@ -278,6 +278,13 @@ export default function createTutoringRequestService({
       status: 'Completion Pending',
       completionPendingAt: { $lte: cutoff },
     }).sort({ completionPendingAt: 1, _id: 1 }).limit(limit).exec();
+    const retryLimit = limit - dueRequests.length;
+    const completedWithPendingNotifications = retryLimit > 0
+      ? await TutoringRequest.find({
+        status: 'Completed',
+        notificationEvents: { $elemMatch: { deliveredAt: null } },
+      }).sort({ updatedAt: 1, _id: 1 }).limit(retryLimit).exec()
+      : [];
     let completed = 0;
     for (const request of dueRequests) {
       const completionAttemptId = getCompletionAttemptId(request);
@@ -303,7 +310,10 @@ export default function createTutoringRequestService({
       completed += 1;
       await dispatchPendingNotifications(updated);
     }
-    return { examined: dueRequests.length, completed };
+    for (const request of completedWithPendingNotifications) {
+      await dispatchPendingNotifications(request);
+    }
+    return { examined: dueRequests.length + completedWithPendingNotifications.length, completed };
   }
 
   async function createRequest(parentId, input) {
