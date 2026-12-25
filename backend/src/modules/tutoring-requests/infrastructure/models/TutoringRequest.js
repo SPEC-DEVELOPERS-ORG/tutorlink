@@ -1,7 +1,9 @@
 import mongoose from 'mongoose';
 import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
-
-const MAX_STATUS_HISTORY_ENTRIES = 50;
+import {
+  MAX_NOTIFICATION_EVENTS,
+  MAX_STATUS_HISTORY_ENTRIES,
+} from '../../domain/requestLimits.js';
 
 const requestStatuses = [
   'Pending',
@@ -119,8 +121,8 @@ const tutoringRequestSchema = new mongoose.Schema(
       type: [notificationEventSchema],
       default: [],
       validate: {
-        validator: (events) => events.length <= MAX_STATUS_HISTORY_ENTRIES,
-        message: `Notification event history is limited to ${MAX_STATUS_HISTORY_ENTRIES} entries.`,
+        validator: (events) => events.length <= MAX_NOTIFICATION_EVENTS,
+        message: `Notification event history is limited to ${MAX_NOTIFICATION_EVENTS} entries.`,
       },
     },
   },

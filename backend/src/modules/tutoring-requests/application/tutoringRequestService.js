@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import TutoringRequestError from '../domain/TutoringRequestError.js';
+<<<<<<< feature/a7-be-in-app-notification-services-integration
 import { MAX_STATUS_HISTORY_ENTRIES } from '../infrastructure/models/TutoringRequest.js';
+=======
+import { canDecideCompletion, canStartCompletion } from '../domain/completionRules.js';
+import { canReadAccountPhoneNumber, canReadRequestContactDetails } from '../domain/requestAccessRules.js';
+import {
+  MAX_NOTIFICATION_EVENTS,
+  MAX_STATUS_HISTORY_ENTRIES,
+} from '../domain/requestLimits.js';
+>>>>>>> staging
 
 const requestInputFields = [
   'learnerGradeLevel',
@@ -25,6 +35,10 @@ const notificationDetails = {
   CompletionConfirmed: 'The other party confirmed that your tutoring arrangement is complete.',
   CompletionConfirmedAutomatically: 'Your tutoring arrangement was marked complete after the response period.',
   ReviewAvailable: 'You can now leave a review for this tutoring arrangement.',
+  CompletionConfirmationRequested: 'The other party asked you to confirm completion.',
+  CompletionRejected: 'The other party rejected the completion confirmation.',
+  CompletionConfirmedAutomatically: 'The arrangement was completed after the response period ended.',
+  ReviewAvailable: 'You can now review this completed arrangement.',
 };
 
 const COMPLETION_RESPONSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -52,6 +66,21 @@ function plainArray(values) {
 
 function exactArrayCondition(values) {
   return values.length ? values : { $in: [[], null] };
+function appendBounded(push, field, value, limit) {
+  push[field] = { $each: [value], $slice: -limit };
+}
+
+function notificationArrayCapacityFilter() {
+  return {
+    $expr: {
+      $lt: [
+        {
+          $size: { $ifNull: ['$notificationEvents', []] },
+        },
+        MAX_NOTIFICATION_EVENTS,
+      ],
+    },
+  };
 }
 
 function requestDto(request) {
@@ -120,6 +149,8 @@ function validateSubmission(input) {
 export default function createTutoringRequestService({
   TutoringRequest,
   getTutorEligibility,
+  getRequestContactDetails,
+  AuditLog,
   notifications,
   now = () => new Date(),
 }) {
@@ -166,17 +197,81 @@ export default function createTutoringRequestService({
     };
   }
 
-  async function getOwnedRequest(requestId, userId) {
+  async function prepareNotificationAppend(request) {
+    await dispatchPendingNotifications(request);
+    await TutoringRequest.updateOne(
+      { _id: request._id },
+      { $pull: { notificationEvents: { deliveredAt: { $exists: true } } } },
+    ).exec();
+  }
+
+  async function updateWithNotificationCapacity({
+    requestId,
+    userId,
+    filter,
+    update,
+    expectedStatus,
+    completionPendingAt,
+    completionPendingBy,
+    retryCount = 0,
+  }) {
+    const updated = await TutoringRequest.findOneAndUpdate(
+      { ...filter, ...notificationArrayCapacityFilter() },
+      update,
+      { new: true, runValidators: true },
+    ).exec();
+    if (updated) return updated;
+
+    let latest;
+    try {
+      latest = await getOwnedRequest(requestId, userId);
+    } catch (error) {
+      if (error?.statusCode === 404) return null;
+      throw error;
+    }
+    const sameState = latest.status === expectedStatus &&
+      (completionPendingAt === undefined || new Date(latest.completionPendingAt).getTime() === new Date(completionPendingAt).getTime()) &&
+      (completionPendingBy === undefined || idString(latest.completionPendingBy) === idString(completionPendingBy));
+    if (!sameState) return null;
+
+    const events = latest.notificationEvents ?? [];
+    if (events.length >= MAX_NOTIFICATION_EVENTS) {
+      if (!events.some((event) => event.deliveredAt)) {
+        fail('NOTIFICATION_QUEUE_FULL', 'Pending request notifications must be retried before another transition can be recorded.', 503);
+      }
+      if (retryCount >= 2) {
+        fail('NOTIFICATION_QUEUE_FULL', 'Pending request notifications must be retried before another transition can be recorded.', 503);
+      }
+      await prepareNotificationAppend(latest);
+      return updateWithNotificationCapacity({
+        requestId,
+        userId,
+        filter,
+        update,
+        expectedStatus,
+        completionPendingAt,
+        completionPendingBy,
+        retryCount: retryCount + 1,
+      });
+    }
+    return null;
+  }
+
+  async function getOwnedRequest(requestId, userId, { includeAddress = false, status } = {}) {
     if (!mongoose.isValidObjectId(requestId)) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
-    const request = await TutoringRequest.findOne({
+    const filter = {
       _id: requestId,
       $or: [{ parentId: userId }, { tutorId: userId }],
-    }).exec();
+      ...(status ? { status } : {}),
+    };
+    let query = TutoringRequest.findOne(filter);
+    if (includeAddress) query = query.select('+serviceAddress');
+    const request = await query.exec();
     if (!request) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
     return request;
   }
 
-  async function transition({ requestId, userId, role, fromStatuses, toStatus, notificationEventType, cancellation = false }) {
+  async function transition({ requestId, userId, role, fromStatuses, toStatus, notificationEventType, cancellation = false }, retryCount = 0) {
     const request = await getOwnedRequest(requestId, userId);
     if (role === 'tutor' && toStatus === 'Accepted') {
       const tutor = await getTutorEligibility(userId);
@@ -184,26 +279,30 @@ export default function createTutoringRequestService({
     }
     const currentStatus = request.status;
     if (!fromStatuses.includes(currentStatus)) fail('INVALID_STATE_TRANSITION', 'This request cannot make that status transition.', 409);
+    if (notificationEventType) await prepareNotificationAppend(request);
     const changedAt = now();
     const update = {
       $set: { status: toStatus, ...(cancellation ? { cancelledBy: role, cancelledAt: changedAt } : {}) },
       $push: {
         statusHistory: {
-          fromStatus: currentStatus,
-          toStatus,
-          actorType: role,
-          actorUserId: userId,
-          changedAt,
+          $each: [{
+            fromStatus: currentStatus,
+            toStatus,
+            actorType: role,
+            actorUserId: userId,
+            changedAt,
+          }],
+          $slice: -MAX_STATUS_HISTORY_ENTRIES,
         },
       },
     };
     if (notificationEventType) {
-      update.$push.notificationEvents = addNotificationEvent(
+      appendBounded(update.$push, 'notificationEvents', addNotificationEvent(
         notificationEventType,
         role === 'parent' ? request.tutorId : request.parentId,
         request._id,
         `${toStatus.toLowerCase().replaceAll(' ', '-')}-${changedAt.getTime()}`,
-      );
+      ), MAX_NOTIFICATION_EVENTS);
     }
     if (cancellation) {
       update.$unset = { completionPendingAt: 1, completionPendingBy: 1, completionAttemptId: 1 };
@@ -306,6 +405,31 @@ export default function createTutoringRequestService({
       { new: true, runValidators: true },
     ).exec();
     if (!updated) fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+    const filter = {
+      _id: request._id,
+      status: currentStatus,
+      ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+    };
+    const updated = notificationEventType
+      ? await updateWithNotificationCapacity({
+        requestId,
+        userId,
+        filter,
+        update,
+        expectedStatus: currentStatus,
+      })
+      : await TutoringRequest.findOneAndUpdate(filter, update, { new: true, runValidators: true }).exec();
+    if (!updated) {
+      try {
+        const latest = await getOwnedRequest(requestId, userId);
+        if (retryCount < 2 && latest.status !== currentStatus && fromStatuses.includes(latest.status)) {
+          return transition({ requestId, userId, role, fromStatuses, toStatus, notificationEventType, cancellation }, retryCount + 1);
+        }
+      } catch (error) {
+        if (error?.statusCode !== 404) throw error;
+      }
+      fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+    }
     await dispatchPendingNotifications(updated);
     return requestDto(updated);
   }
@@ -408,10 +532,48 @@ export default function createTutoringRequestService({
     };
   }
 
-  async function getRequest(requestId, userId) {
-    const request = await getOwnedRequest(requestId, userId);
+  async function getRequest(requestId, userId, role) {
+    let request = await getOwnedRequest(requestId, userId);
+    if (canReadRequestContactDetails(request.status)) {
+      try {
+        request = await getOwnedRequest(requestId, userId, {
+          includeAddress: true,
+          status: request.status,
+        });
+      } catch (error) {
+        if (error?.statusCode !== 404) throw error;
+        request = await getOwnedRequest(requestId, userId);
+      }
+    }
     await dispatchPendingNotifications(request);
-    return requestDto(request);
+    const result = requestDto(request);
+    const otherPartyId = role === 'parent' ? request.tutorId : request.parentId;
+    const otherParty = await getRequestContactDetails(otherPartyId);
+    if (otherParty) {
+      result.otherParty = { fullName: otherParty.fullName };
+      if (
+        canReadRequestContactDetails(request.status) &&
+        canReadAccountPhoneNumber(otherParty.accountStatus) &&
+        otherParty.phoneNumber
+      ) {
+        result.otherParty.phoneNumber = otherParty.phoneNumber;
+      }
+    }
+    if (
+      canReadRequestContactDetails(request.status) &&
+      request.serviceAddress != null
+    ) {
+      await AuditLog.create({
+        actorUserId: userId,
+        action: 'REQUEST_SERVICE_ADDRESS_READ',
+        targetType: 'tutoringRequest',
+        targetId: request._id,
+        outcome: 'success',
+        correlationId: randomUUID(),
+      });
+      result.serviceAddress = request.serviceAddress;
+    }
+    return result;
   }
 
   async function acceptRequest(requestId, userId) {
@@ -430,6 +592,135 @@ export default function createTutoringRequestService({
     return transition({ requestId, userId, role, fromStatuses: ['Accepted', 'Completion Pending'], toStatus: 'Cancelled', notificationEventType: 'ArrangementCancelled', cancellation: true });
   }
 
+    return transition({
+      requestId,
+      userId,
+      role,
+      fromStatuses: ['Accepted', 'Completion Pending'],
+      toStatus: 'Cancelled',
+      notificationEventType: 'ArrangementCancelled',
+      cancellation: true,
+    });
+  }
+
+  async function requestCompletion(requestId, userId, role) {
+    const request = await getOwnedRequest(requestId, userId);
+    if (!canStartCompletion(request.status)) {
+      fail('INVALID_STATE_TRANSITION', 'Only an accepted arrangement can enter completion confirmation.', 409);
+    }
+    await prepareNotificationAppend(request);
+    const changedAt = now();
+    const statusHistoryEntry = {
+      fromStatus: 'Accepted',
+      toStatus: 'Completion Pending',
+      actorType: role,
+      actorUserId: userId,
+      changedAt,
+    };
+    const notificationEvent = addNotificationEvent(
+      'CompletionConfirmationRequested',
+      role === 'parent' ? request.tutorId : request.parentId,
+      request._id,
+      `completion-requested-${changedAt.getTime()}`,
+    );
+    const updated = await updateWithNotificationCapacity({
+      requestId,
+      userId,
+      expectedStatus: 'Accepted',
+      filter: {
+        _id: request._id,
+        status: 'Accepted',
+        ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+      },
+      update: {
+        $set: {
+          status: 'Completion Pending',
+          completionPendingAt: changedAt,
+          completionPendingBy: userId,
+        },
+        $push: {
+          statusHistory: { $each: [statusHistoryEntry], $slice: -MAX_STATUS_HISTORY_ENTRIES },
+          notificationEvents: { $each: [notificationEvent], $slice: -MAX_NOTIFICATION_EVENTS },
+        },
+      },
+    });
+    if (!updated) {
+      fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+    }
+    await dispatchPendingNotifications(updated);
+    return requestDto(updated);
+  }
+
+  async function decideCompletion(requestId, userId, role, decision) {
+    const request = await getOwnedRequest(requestId, userId);
+    if (!canDecideCompletion({
+      status: request.status,
+      completionPendingBy: request.completionPendingBy,
+      userId,
+    })) {
+      fail('INVALID_STATE_TRANSITION', 'Only the other party may decide a pending completion.', 409);
+    }
+    const confirmed = decision === 'confirm';
+    const toStatus = confirmed ? 'Completed' : 'Accepted';
+    const changedAt = now();
+    const update = {
+      $set: { status: toStatus },
+      $push: {
+        statusHistory: {
+          fromStatus: 'Completion Pending',
+          toStatus,
+          actorType: role,
+          actorUserId: userId,
+          changedAt,
+        },
+      },
+    };
+    if (!confirmed) update.$unset = { completionPendingAt: 1, completionPendingBy: 1 };
+    const recipientUserId = confirmed
+      ? request.parentId
+      : request.completionPendingBy;
+    const notificationEvent = addNotificationEvent(
+      confirmed ? 'ReviewAvailable' : 'CompletionRejected',
+      recipientUserId,
+      request._id,
+      `${confirmed ? 'completion-confirmed' : 'completion-rejected'}-${changedAt.getTime()}`,
+    );
+    update.$push.statusHistory = {
+      $each: [update.$push.statusHistory],
+      $slice: -MAX_STATUS_HISTORY_ENTRIES,
+    };
+    update.$push.notificationEvents = { $each: [notificationEvent], $slice: -MAX_NOTIFICATION_EVENTS };
+    await prepareNotificationAppend(request);
+    const updated = await updateWithNotificationCapacity({
+      requestId,
+      userId,
+      expectedStatus: 'Completion Pending',
+      completionPendingAt: request.completionPendingAt,
+      completionPendingBy: request.completionPendingBy,
+      filter: {
+        _id: request._id,
+        status: 'Completion Pending',
+        completionPendingBy: request.completionPendingBy,
+        completionPendingAt: request.completionPendingAt,
+        ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+      },
+      update,
+    });
+    if (!updated) {
+      fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+    }
+    await dispatchPendingNotifications(updated);
+    return requestDto(updated);
+  }
+
+  async function confirmCompletion(requestId, userId, role) {
+    return decideCompletion(requestId, userId, role, 'confirm');
+  }
+
+  async function rejectCompletion(requestId, userId, role) {
+    return decideCompletion(requestId, userId, role, 'reject');
+  }
+
   return {
     createRequest,
     listOwnRequests,
@@ -446,5 +737,8 @@ export default function createTutoringRequestService({
       requestId, userId, role, action: 'reject', completionAttemptId,
     }),
     runAutomaticCompletionBatch,
+    requestCompletion,
+    confirmCompletion,
+    rejectCompletion,
   };
 }
