@@ -14,10 +14,22 @@ export default class MongoTutorProfileRepository {
   }
   createRevision(values, { session } = {}) { return this.ProfileRevision.create([values], { session }).then(([revision]) => revision); }
   saveRevision(revision, { session } = {}) { return revision.save({ session }); }
+  findDecisionForSubmission(tutorId, submissionEventId, eventType, { session } = {}) {
+    return this.ProfileRevision.findOne({
+      tutorId,
+      revisionEvents: { $elemMatch: { submissionEventId, eventType } },
+    }).select('+revisionEvents.notificationEvent +revisionEvents.notificationDeliveredAt').session(session ?? null);
+  }
+  async markRevisionNotificationDelivered(revisionId, decisionEventId, deliveredAt) {
+    return this.ProfileRevision.updateOne({
+      _id: revisionId,
+      revisionEvents: { $elemMatch: { _id: decisionEventId, notificationDeliveredAt: { $exists: false } } },
+    }, { $set: { 'revisionEvents.$.notificationDeliveredAt': deliveredAt } });
+  }
   findPending({ session } = {}) {
     return this.ProfileRevision.find({ status: 'Submitted' }).populate({
       path: 'tutorId',
-      select: 'approvalStatus currentRevisionId userId publishedProfile category education institution picture subjects gradeLevels languages serviceAreas rates experienceYears gender description availability ratingAvg ratingCount credentialStatus',
+      select: 'approvalStatus currentRevisionId credentialRevisionId userId publishedProfile category education institution picture subjects gradeLevels languages serviceAreas rates experienceYears gender description availability ratingAvg ratingCount credentialStatus',
       match: { approvalStatus: { $in: ['Submitted', 'Approved'] } },
     }).sort({ submittedAt: 1 }).session(session ?? null);
   }

@@ -20,6 +20,9 @@ export default function createTutoringRequestRoutes({ controller, authenticate, 
   router.patch('/:id/decline', authorizeRoles('tutor'), controller.decline);
   router.patch('/:id/withdraw', authorizeRoles('parent'), controller.withdraw);
   router.patch('/:id/cancel', authorizeRoles('parent', 'tutor'), controller.cancel);
+  router.patch('/:id/completion/request', authorizeRoles('parent', 'tutor'), controller.requestCompletion);
+  router.patch('/:id/completion/confirm', authorizeRoles('parent', 'tutor'), controller.confirmCompletion);
+  router.patch('/:id/completion/reject', authorizeRoles('parent', 'tutor'), controller.rejectCompletion);
   router.patch('/:id/complete', authorizeRoles('parent', 'tutor'), controller.complete);
   router.patch('/:id/complete/confirm', authorizeRoles('parent', 'tutor'), controller.confirmCompletion);
   router.patch('/:id/complete/reject', authorizeRoles('parent', 'tutor'), controller.rejectCompletion);

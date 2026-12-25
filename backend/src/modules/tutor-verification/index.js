@@ -20,6 +20,7 @@ export default function createTutorVerificationModule({
   models = {},
   storage,
   withDatabaseTransaction,
+  notifications,
 }) {
   if (typeof authenticate !== 'function') {
     throw new TypeError('The authentication middleware factory must be provided.');
@@ -41,6 +42,7 @@ export default function createTutorVerificationModule({
     storage: storageAdapter,
     maxUploadBytes: config?.storage?.maxUploadBytes,
     withDatabaseTransaction,
+    notifications,
   });
   const controller = createVerificationDocumentController({ service });
   const routes = createVerificationDocumentRoutes({

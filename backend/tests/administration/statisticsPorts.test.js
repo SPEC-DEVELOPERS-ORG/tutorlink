@@ -43,6 +43,7 @@ test('Tutoring Request module exposes an aggregate request count', async () => {
     authenticate: passMiddleware,
     authorizeRoles: roleMiddleware,
     getTutorEligibility: async () => null,
+    getRequestContactDetails: async () => null,
     requestNotifications: { create: async () => {} },
     models: {
       TutoringRequest: {

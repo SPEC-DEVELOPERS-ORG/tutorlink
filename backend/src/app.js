@@ -154,7 +154,9 @@ export const createApp = ({
   tutoringRequestRoutes,
   reviewRoutes,
   tutorReviewRoutes,
+  notificationRoutes,
   scheduledCleanupRoutes,
+  scheduledCompletionRoutes,
   authModule,
   tutorModule,
   administrationRoutes,
@@ -247,8 +249,12 @@ export const createApp = ({
     app.use('/api/v1/requests', tutoringRequestRoutes);
   }
   if (reviewRoutes) app.use('/api/v1/reviews', reviewRoutes);
+  if (notificationRoutes) app.use('/api/v1/notifications', notificationRoutes);
   if (scheduledCleanupRoutes) {
     app.use('/api/v1/internal/scheduled', scheduledCleanupRoutes);
+  }
+  if (scheduledCompletionRoutes) {
+    app.use('/api/v1/internal/scheduled', scheduledCompletionRoutes);
   }
 
   // Handle unknown routes

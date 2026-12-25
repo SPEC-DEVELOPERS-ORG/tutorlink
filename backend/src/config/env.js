@@ -193,6 +193,7 @@ const config = {
 
   scheduler: {
     secret: process.env.SCHEDULER_SECRET || "",
+    completionSecret: process.env.COMPLETION_SCHEDULER_SECRET || "",
   },
 
   cors: {
