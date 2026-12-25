@@ -292,12 +292,15 @@ export default function createVerificationDocumentService({
           storageState: 'Available',
           retentionSubmittedAt: { $exists: true },
           documentType: { $in: requiredTypes },
-        }).select('_id documentType status'),
+        }).select('_id documentType status retentionDueAt retentionSubmittedAt uploadedAt decidedAt'),
         session,
       ).lean().exec();
-      const statuses = reviewedDocuments.map((item) => (
-        String(item._id) === String(document._id) ? status : item.status
-      ));
+      const aggregateAt = new Date();
+      const hasExpiredDocuments = reviewedDocuments.some((item) => isExpiredForProfileReview(item, aggregateAt));
+      const retentionHoldActive = hasExpiredDocuments && await hasActiveRetentionHold(tutor._id, { session });
+      const statuses = reviewedDocuments
+        .filter((item) => !isExpiredForProfileReview(item, aggregateAt) || retentionHoldActive)
+        .map((item) => String(item._id) === String(document._id) ? status : item.status);
       const credentialStatus = statuses.some((value) => value === 'Rejected')
         ? 'Rejected'
         : statuses.some((value) => value === 'ChangesRequested')

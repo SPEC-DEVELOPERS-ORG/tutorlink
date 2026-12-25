@@ -92,6 +92,22 @@ test('a rejected required document makes the aggregate credential status Rejecte
   assert.equal(context.profile.credentialStatus, 'Rejected');
 });
 
+test('expired unheld rejected documents are excluded from the credential aggregate', async () => {
+  const context = setup();
+  context.docs[1].status = 'Rejected';
+  context.docs[1].retentionDueAt = new Date('2020-01-01T00:00:00.000Z');
+
+  const result = await context.service.decideDocumentVerification({
+    tutorId: String(tutorId),
+    documentId: String(documentId),
+    actorUserId: String(adminId),
+    status: 'Verified',
+  });
+
+  assert.equal(result.credentialStatus, 'Verified');
+  assert.equal(context.profile.credentialStatus, 'Verified');
+});
+
 test('an administrator change request becomes the aggregate credential status', async () => {
   const context = setup();
   const result = await context.service.decideDocumentVerification({
