@@ -105,6 +105,10 @@ reportSchema.index(
   { status: 1, handlingLevel: 1, createdAt: 1 },
   { name: 'idx_reports_status_level_created_at' },
 );
+reportSchema.index(
+  { targetType: 1, targetId: 1, handlingLevel: 1, isRetentionHoldActive: 1 },
+  { name: 'idx_reports_active_retention_target' },
+);
 
 configureSerialization(reportSchema, {
   omitFields: ['reporterUserId'],

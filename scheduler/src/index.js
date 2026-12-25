@@ -1,3 +1,64 @@
+const maxAttempts = 3;
+const retryDelayMs = [250, 1_000];
+
+function schedulerJobs(env, backendUrl, scheduledTime) {
+  return [
+    {
+      name: 'document cleanup',
+      path: '/api/v1/internal/scheduled/document-cleanup',
+      secret: env.SCHEDULER_SECRET,
+      validate(result) {
+        if (result.data?.needsReview > 0) {
+          throw new Error(`${result.data.needsReview} document cleanup job(s) require operator review.`);
+        }
+      },
+    },
+    {
+      name: 'service-address cleanup',
+      path: '/api/v1/internal/scheduled/service-address-cleanup',
+      secret: env.SCHEDULER_SECRET,
+    },
+    {
+      name: 'automatic completion',
+      path: '/api/v1/internal/scheduled/request-completion',
+      secret: env.COMPLETION_SCHEDULER_SECRET,
+    },
+  ].map((job) => ({ ...job, url: `${backendUrl}${job.path}`, scheduledTime }));
+}
+
+async function postScheduledJob(job, fetchImpl = fetch) {
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let response;
+    try {
+      response = await fetchImpl(job.url, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${job.secret}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ scheduledTime: job.scheduledTime }),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+    if (response?.ok) {
+      const result = await response.json();
+      job.validate?.(result);
+      return result;
+    }
+    if (response) {
+      const error = new Error(`${job.name} endpoint returned ${response.status}.`);
+      if (![408, 425, 429].includes(response.status) && response.status < 500) throw error;
+      lastError = error;
+    }
+    if (attempt < maxAttempts - 1) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs[attempt]));
+    }
+  }
+  throw lastError ?? new Error(`${job.name} endpoint failed.`);
+}
+
 export default {
   async scheduled(controller, env, context) {
     let backendUrl;
@@ -10,23 +71,19 @@ export default {
     } catch {
       throw new Error('A valid HTTPS BACKEND_URL must be configured.');
     }
-    if (!backendUrl || !env.SCHEDULER_SECRET) {
-      throw new Error("Scheduler backend URL and secret must be configured.");
+    if (!env.SCHEDULER_SECRET || !env.COMPLETION_SCHEDULER_SECRET) {
+      throw new Error('Maintenance and completion scheduler secrets must be configured.');
     }
 
-    context.waitUntil(fetch(`${backendUrl}/api/v1/internal/scheduled/document-cleanup`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${env.SCHEDULER_SECRET}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ scheduledTime: controller.scheduledTime }),
-    }).then(async (response) => {
-      if (!response.ok) throw new Error(`Document cleanup endpoint returned ${response.status}.`);
-      const result = await response.json();
-      if (result.data?.needsReview > 0) {
-        throw new Error(`${result.data.needsReview} document cleanup job(s) require operator review.`);
-      }
-    }));
+    const jobs = schedulerJobs(env, backendUrl, controller.scheduledTime);
+    context.waitUntil((async () => {
+      const results = await Promise.allSettled(jobs.map((job) => postScheduledJob(job)));
+      const failures = results
+        .map((result, index) => result.status === 'rejected' ? `${jobs[index].name}: ${result.reason.message}` : null)
+        .filter(Boolean);
+      if (failures.length) throw new Error(`Scheduled backend work failed: ${failures.join('; ')}`);
+    })());
   },
 };
+
+export { postScheduledJob, schedulerJobs };

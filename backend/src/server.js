@@ -8,6 +8,7 @@ import createAdministrationModule from "./modules/administration/index.js";
 import createNotificationModule from "./modules/notifications/index.js";
 import createTutoringRequestModule from "./modules/tutoring-requests/index.js";
 import createReviewModule from "./modules/reviews/index.js";
+import { Router } from 'express';
 
 import {
   connectDatabase,
@@ -62,6 +63,8 @@ const tutoringRequestModule = createTutoringRequestModule({
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   getRequestContactDetails: authModule.getRequestContactDetails,
   requestNotifications: notificationModule.requestNotifications,
+  schedulerSecret: config.scheduler.secret,
+  withTransaction: withDatabaseTransaction,
 });
 const administrationModule = createAdministrationModule({
   authenticate: authModule.authenticate,
@@ -93,7 +96,12 @@ const app = createApp({
   tutoringRequestRoutes: tutoringRequestModule.routes,
   reviewRoutes: reviewModule.submit,
   tutorReviewRoutes: reviewModule.tutor,
-  scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
+  scheduledCleanupRoutes: (() => {
+    const routes = Router();
+    routes.use(tutorVerificationModule.scheduledCleanupRoutes);
+    routes.use(tutoringRequestModule.scheduledServiceAddressCleanupRoutes);
+    return routes;
+  })(),
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });
