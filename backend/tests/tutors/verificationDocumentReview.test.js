@@ -18,7 +18,7 @@ function query(value) {
   };
 }
 
-function setup({ reportHold = false, failNotification = false } = {}) {
+function setup({ reportHold = false, failNotification = false, expireBeforeAggregate = false } = {}) {
   const profile = {
     _id: tutorId,
     userId,
@@ -61,8 +61,13 @@ function setup({ reportHold = false, failNotification = false } = {}) {
         }
         return { matchedCount: 1 };
       },
-      find: (filter) => query(docs.filter((item) =>
-        !filter.submittedRevisionId || String(item.submittedRevisionId) === String(filter.submittedRevisionId))),
+      find: (filter) => {
+        if (expireBeforeAggregate && filter.documentType) {
+          docs[0].retentionDueAt = new Date(Date.now() - 1);
+        }
+        return query(docs.filter((item) =>
+          !filter.submittedRevisionId || String(item.submittedRevisionId) === String(filter.submittedRevisionId)));
+      },
     },
     AuditLog: { create: async (records, options) => audit.push({ records, options }) },
     Report: { exists: async () => reportHold },
@@ -99,6 +104,21 @@ test('administrator document decision updates aggregate credential status and no
   assert.equal(context.notifications[0].relatedResourceType, 'tutorProfile');
 });
 
+test('a credential decision from an earlier submission conflicts with the active revision', async () => {
+  const context = setup();
+  const activeRevisionId = new mongoose.Types.ObjectId();
+  context.profile.credentialRevisionId = activeRevisionId;
+  context.docs[0].submittedRevisionId = activeRevisionId;
+
+  await assert.rejects(context.service.decideDocumentVerification({
+    tutorId: String(tutorId),
+    documentId: String(documentId),
+    actorUserId: String(adminId),
+    status: 'Verified',
+    credentialRevisionId: new mongoose.Types.ObjectId().toString(),
+  }), { code: 'STALE_CREDENTIAL_REVISION', statusCode: 409 });
+});
+
 test('a rejected required document makes the aggregate credential status Rejected', async () => {
   const context = setup();
   const result = await context.service.decideDocumentVerification({
@@ -127,6 +147,22 @@ test('expired unheld rejected documents are excluded from the credential aggrega
   assert.equal(context.profile.credentialStatus, 'Verified');
 });
 
+test('a renewed rejected document remains eligible if its old deadline expires during aggregation', async () => {
+  const context = setup({ expireBeforeAggregate: true });
+  context.docs[0].retentionDueAt = new Date(Date.now() + 60_000);
+
+  const result = await context.service.decideDocumentVerification({
+    tutorId: String(tutorId),
+    documentId: String(documentId),
+    actorUserId: String(adminId),
+    status: 'Rejected',
+  });
+
+  assert.equal(result.credentialStatus, 'Rejected');
+  assert.equal(context.profile.credentialStatus, 'Rejected');
+  assert.ok(context.docs[0].retentionDueAt > new Date());
+});
+
 test('credential aggregate ignores evidence submitted for an older credential revision', async () => {
   const context = setup();
   const currentRevisionId = new mongoose.Types.ObjectId();
@@ -141,6 +177,7 @@ test('credential aggregate ignores evidence submitted for an older credential re
     documentId: String(documentId),
     actorUserId: String(adminId),
     status: 'Verified',
+    credentialRevisionId: String(currentRevisionId),
   });
 
   assert.equal(result.credentialStatus, 'Verified');
@@ -150,6 +187,7 @@ test('credential aggregate ignores evidence submitted for an older credential re
     documentId: String(otherDocumentId),
     actorUserId: String(adminId),
     status: 'Verified',
+    credentialRevisionId: String(currentRevisionId),
   }), { code: 'DOCUMENT_NOT_FOUND', statusCode: 404 });
 });
 

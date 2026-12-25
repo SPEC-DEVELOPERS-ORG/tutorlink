@@ -11,7 +11,7 @@ export default function createTutoringRequestModule({
   getTutorEligibility,
   getRequestContactDetails,
   requestNotifications,
-  schedulerSecret,
+  completionSchedulerSecret,
   withDatabaseTransaction,
   models = {},
 }) {
@@ -34,7 +34,7 @@ export default function createTutoringRequestModule({
   });
   const controller = createTutoringRequestController({ service });
   const routes = createTutoringRequestRoutes({ controller, authenticate, authorizeRoles });
-  const scheduledCompletionRoutes = createScheduledCompletionRoutes({ service, secret: schedulerSecret });
+  const scheduledCompletionRoutes = createScheduledCompletionRoutes({ service, secret: completionSchedulerSecret });
   async function countRequests() {
     return (models.TutoringRequest ?? TutoringRequest).countDocuments({}).exec();
   }

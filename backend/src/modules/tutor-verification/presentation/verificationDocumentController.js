@@ -44,6 +44,7 @@ export default function createVerificationDocumentController({ service }) {
           documentId: request.params.docId,
           actorUserId: request.auth?.userId,
           status: request.body?.status,
+          credentialRevisionId: request.body?.credentialRevisionId,
         });
         response.set('Cache-Control', 'no-store');
         return response.status(200).json({ success: true, data: result });

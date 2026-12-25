@@ -153,10 +153,14 @@ export default function createTutoringRequestService({
     const pending = (request.notificationEvents ?? []).filter((event) => !event.deliveredAt);
     if (pending.length) {
       const previousRetryAt = new Date(request.notificationRetryAt ?? 0).getTime();
-      await TutoringRequest.updateOne(
-        { _id: request._id },
-        { $set: { notificationRetryAt: new Date(Math.max(now().getTime(), previousRetryAt + 1)) } },
-      ).exec();
+      try {
+        await TutoringRequest.updateOne(
+          { _id: request._id },
+          { $set: { notificationRetryAt: new Date(Math.max(now().getTime(), previousRetryAt + 1)) } },
+        ).exec();
+      } catch {
+        // Retry ordering is advisory; it must not block reads or committed transitions.
+      }
     }
     for (const event of pending) {
       try {

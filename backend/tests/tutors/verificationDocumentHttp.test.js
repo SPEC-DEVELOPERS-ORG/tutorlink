@@ -117,7 +117,7 @@ test('credential document decisions are administrator-only and pass the tutor, d
   const allowed = await fetch(`${baseUrl}/api/v1/admin/tutors/0123456789abcdef01234567/documents/abcdefabcdefabcdefabcdef/verification`, {
     method: 'PATCH',
     headers: { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status: 'Verified' }),
+    body: JSON.stringify({ status: 'Verified', credentialRevisionId: '65a000000000000000000020' }),
   });
   assert.equal(allowed.status, 200);
   assert.deepEqual(credentialDecisions.at(-1), {
@@ -125,5 +125,6 @@ test('credential document decisions are administrator-only and pass the tutor, d
     documentId: 'abcdefabcdefabcdefabcdef',
     actorUserId: 'admin-user',
     status: 'Verified',
+    credentialRevisionId: '65a000000000000000000020',
   });
 });

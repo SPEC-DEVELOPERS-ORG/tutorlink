@@ -8,7 +8,17 @@ const revisionEventSchema = new Schema({
   timestamp: { type: Date, required: true, default: Date.now },
   reason: { type: String, trim: true },
   snapshot: { type: Schema.Types.Mixed },
+  submissionEventId: { type: Schema.Types.ObjectId },
+  notificationEvent: { type: Schema.Types.Mixed, select: false },
+  notificationDeliveredAt: { type: Date, select: false },
 }, { timestamps: false });
+revisionEventSchema.set('toJSON', {
+  transform(_document, value) {
+    delete value.notificationEvent;
+    delete value.notificationDeliveredAt;
+    return value;
+  },
+});
 
 const profileRevisionSchema = new Schema({
   tutorId: { type: Schema.Types.ObjectId, ref: 'TutorProfile', required: true },

@@ -263,7 +263,7 @@ export default function createVerificationDocumentService({
       }));
   }
 
-  async function decideDocumentVerification({ tutorId, documentId, actorUserId, status }) {
+  async function decideDocumentVerification({ tutorId, documentId, actorUserId, status, credentialRevisionId }) {
     validateTutorId(tutorId);
     await dispatchPendingCredentialNotifications(tutorId);
     const normalizedDocumentId = canonicalDocumentId(documentId, 'documentId');
@@ -282,6 +282,9 @@ export default function createVerificationDocumentService({
         session,
       ).lean().exec();
       if (!tutor) fail('PROFILE_NOT_FOUND', 'Tutor profile not found.', 404);
+      if (tutor.credentialRevisionId && credentialRevisionId !== String(tutor.credentialRevisionId)) {
+        fail('STALE_CREDENTIAL_REVISION', 'The credential submission changed. Reload the tutor review before deciding.', 409);
+      }
       const requiredTypes = documentTypesByCategory[tutor.category];
       if (!requiredTypes) fail('DOCUMENT_NOT_ELIGIBLE', 'The tutor category has no credential review rules.', 409);
 
@@ -307,6 +310,7 @@ export default function createVerificationDocumentService({
       if (expired && !held) {
         fail('DOCUMENT_NOT_ELIGIBLE', 'An expired document cannot be reviewed without an active retention hold.', 409);
       }
+      const proposedRetentionDueAt = !changed || expired ? priorDeadline : retentionDeadline(decidedAt);
       const submittedRevisionFilter = tutor.credentialRevisionId
         ? { submittedRevisionId: tutor.credentialRevisionId }
         : { retentionSubmittedAt: { $exists: true } };
@@ -319,12 +323,15 @@ export default function createVerificationDocumentService({
         }).select('_id documentType status retentionDueAt retentionSubmittedAt submittedRevisionId uploadedAt decidedAt'),
         session,
       ).lean().exec();
+      const aggregateDocuments = reviewedDocuments.map((item) => String(item._id) === String(document._id)
+        ? { ...item, status, retentionDueAt: proposedRetentionDueAt }
+        : item);
       const aggregateAt = new Date();
-      const hasExpiredDocuments = reviewedDocuments.some((item) => isExpiredForProfileReview(item, aggregateAt));
+      const hasExpiredDocuments = aggregateDocuments.some((item) => isExpiredForProfileReview(item, aggregateAt));
       const retentionHoldActive = hasExpiredDocuments && await hasActiveRetentionHold(tutor._id, { session });
-      const statuses = reviewedDocuments
+      const statuses = aggregateDocuments
         .filter((item) => !isExpiredForProfileReview(item, aggregateAt) || retentionHoldActive)
-        .map((item) => String(item._id) === String(document._id) ? status : item.status);
+        .map((item) => item.status);
       const credentialStatus = statuses.some((value) => value === 'Rejected')
         ? 'Rejected'
         : statuses.some((value) => value === 'ChangesRequested')
@@ -350,7 +357,7 @@ export default function createVerificationDocumentService({
             status,
             reviewedBy: actorUserId,
             decidedAt,
-            retentionDueAt: expired ? priorDeadline : retentionDeadline(decidedAt),
+            retentionDueAt: proposedRetentionDueAt,
           } } : {}),
           ...(notificationEvent ? { $push: { notificationEvents: notificationEvent } } : {}),
         };
@@ -365,7 +372,12 @@ export default function createVerificationDocumentService({
       }
 
       const profileUpdate = await TutorProfile.updateOne(
-        { _id: tutor._id, credentialStatus: tutor.credentialStatus, __v: tutor.__v ?? null },
+        {
+          _id: tutor._id,
+          credentialStatus: tutor.credentialStatus,
+          credentialRevisionId: tutor.credentialRevisionId ?? null,
+          __v: tutor.__v ?? null,
+        },
         { $set: { credentialStatus }, $inc: { __v: 1 } },
         { session },
       );
@@ -447,7 +459,7 @@ export default function createVerificationDocumentService({
     if (!Array.isArray(documentIds) || !documentIds.length || !(submittedAt instanceof Date) || Number.isNaN(submittedAt.getTime())) {
       fail('VALIDATION_FAILED', 'Submitted documents and a valid submission date are required.');
     }
-    if (!mongoose.isValidObjectId(revisionId)) fail('VALIDATION_FAILED', 'A valid submitted revision ID is required.');
+    if (revisionId != null && !mongoose.isValidObjectId(revisionId)) fail('VALIDATION_FAILED', 'A valid submitted revision ID is required.');
     const ids = [...new Set(documentIds.map((id, index) => canonicalDocumentId(id, `documentIds[${index}]`)))];
     const documents = await VerificationDocument.find({
       _id: { $in: ids },
@@ -461,11 +473,13 @@ export default function createVerificationDocumentService({
     if (documents.length !== ids.length) {
       fail('DOCUMENT_NOT_AVAILABLE', 'One or more submitted documents are unavailable.', 404);
     }
-    await VerificationDocument.updateMany(
-      { _id: { $in: ids }, tutorId, storageState: 'Available' },
-      { $set: { submittedRevisionId: revisionId } },
-      { session },
-    );
+    if (revisionId) {
+      await VerificationDocument.updateMany(
+        { _id: { $in: ids }, tutorId, storageState: 'Available' },
+        { $set: { submittedRevisionId: revisionId } },
+        { session },
+      );
+    }
     const unmarkedIds = documents
       .filter((document) => !document.retentionSubmittedAt)
       .map((document) => document._id);

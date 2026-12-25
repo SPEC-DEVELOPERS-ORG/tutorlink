@@ -58,6 +58,7 @@ function matches(request, filter) {
 class MemoryRequest {
   static documents = [];
   static beforeUpdate = null;
+  static failRetryBookkeeping = false;
   static beforeFindOneAndUpdate;
 
   constructor(fields) {
@@ -154,6 +155,10 @@ class MemoryRequest {
     return {
       exec: async () => {
         if (update.$set?.notificationRetryAt) {
+          if (MemoryRequest.failRetryBookkeeping) {
+            MemoryRequest.failRetryBookkeeping = false;
+            throw new Error('retry bookkeeping unavailable');
+          }
           const request = MemoryRequest.documents.find((entry) => String(entry._id) === String(filter._id));
           if (request) request.notificationRetryAt = update.$set.notificationRetryAt;
           return;
@@ -180,6 +185,7 @@ class MemoryRequest {
 function setup({ eligible = true, failNotifications = false, failAudit = false, now = () => new Date('2026-12-23T10:00:00.000Z') } = {}) {
   MemoryRequest.documents = [];
   MemoryRequest.beforeUpdate = null;
+  MemoryRequest.failRetryBookkeeping = false;
   MemoryRequest.beforeFindOneAndUpdate = undefined;
   const delivered = [];
   const auditEntries = [];
@@ -435,6 +441,16 @@ test('a failed notification remains pending and is retried on a later request re
   assert.ok(request);
   assert.ok(request.notificationEvents[0].deliveredAt instanceof Date);
   assert.equal(state.delivered.length, 1);
+});
+
+test('retry bookkeeping failures do not hide a request or block notification delivery', async () => {
+  const { service, delivered } = setup();
+  MemoryRequest.failRetryBookkeeping = true;
+
+  const result = await service.createRequest(parentId, submission);
+
+  assert.equal(result.status, 'Pending');
+  assert.equal(delivered.length, 1);
 });
 
 test('completion confirmation is requested by either party and only the other party can confirm or reject', async () => {
