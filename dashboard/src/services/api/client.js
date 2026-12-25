@@ -3,6 +3,7 @@ import { ENV } from '../../config/env';
 const ACCESS_TOKEN_KEY = 'tutorlink.adminAccessToken';
 const CSRF_TOKEN_KEY = 'tutorlink.adminCsrfToken';
 let sessionRefreshPromise = null;
+let completedSessionRefresh = null;
 
 export const dashboardSession = {
   getAccessToken() {
@@ -39,9 +40,10 @@ async function readJson(response) {
   }
 }
 
-async function attemptRequest(path, options, accessToken, csrfToken) {
+async function attemptRequest(path, options, accessToken, csrfToken, rawResponse = false) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ENV.REQUEST_TIMEOUT_MS);
+  let responseBodyPending = false;
   try {
     const response = await fetch(`${ENV.API_BASE_URL}${path}`, {
       ...options,
@@ -56,9 +58,18 @@ async function attemptRequest(path, options, accessToken, csrfToken) {
       },
       signal: controller.signal,
     });
+    if (rawResponse && response.ok) {
+      const readBlob = response.blob.bind(response);
+      Object.defineProperty(response, 'blob', {
+        configurable: true,
+        value: () => readBlob().finally(() => clearTimeout(timeout)),
+      });
+      responseBodyPending = true;
+      return { response, body: null };
+    }
     return { response, body: await readJson(response) };
   } finally {
-    clearTimeout(timeout);
+    if (!responseBodyPending) clearTimeout(timeout);
   }
 }
 
@@ -68,12 +79,25 @@ function isSessionCurrent(session) {
 }
 
 function renewAdministratorSession(session) {
+  const previousRefresh = completedSessionRefresh;
+  if (
+    previousRefresh?.session.accessToken === session.accessToken &&
+    previousRefresh?.session.csrfToken === session.csrfToken &&
+    isSessionCurrent(previousRefresh.refreshed)
+  ) {
+    return Promise.resolve(previousRefresh.refreshed);
+  }
+
   const isSameOwner = sessionRefreshPromise &&
     sessionRefreshPromise.session.accessToken === session.accessToken &&
     sessionRefreshPromise.session.csrfToken === session.csrfToken;
   if (!isSameOwner) {
     const refresh = import('./adminApi')
       .then(({ refreshAdministratorSession }) => refreshAdministratorSession(session))
+      .then((refreshed) => {
+        completedSessionRefresh = { session, refreshed };
+        return refreshed;
+      })
       .finally(() => {
         if (sessionRefreshPromise?.promise === refresh) sessionRefreshPromise = null;
       });
@@ -84,7 +108,7 @@ function renewAdministratorSession(session) {
 
 export async function apiRequest(path, options = {}) {
   try {
-    const { skipSessionRefresh, sessionOwner, ...requestOptions } = options;
+    const { skipSessionRefresh, sessionOwner, rawResponse = false, ...requestOptions } = options;
     const session = sessionOwner || {
       accessToken: dashboardSession.getAccessToken(),
       csrfToken: dashboardSession.getCsrfToken(),
@@ -94,6 +118,7 @@ export async function apiRequest(path, options = {}) {
       requestOptions,
       session.accessToken,
       session.csrfToken,
+      rawResponse,
     );
 
     if (
@@ -122,10 +147,12 @@ export async function apiRequest(path, options = {}) {
             requestOptions,
             refreshed.accessToken,
             refreshed.csrfToken,
+            rawResponse,
           ));
         }
       } catch (refreshError) {
         if (refreshError?.code === 'SESSION_CHANGED') throw refreshError;
+        if (refreshError?.status === 401 || refreshError?.status === 403) throw refreshError;
         const error = new Error('The administrator session could not be renewed. Please retry.');
         error.code = 'SESSION_REFRESH_FAILED';
         error.cause = refreshError;
@@ -141,7 +168,7 @@ export async function apiRequest(path, options = {}) {
       throw error;
     }
 
-    return body;
+    return rawResponse ? response : body;
   } catch (error) {
     if (error.name === 'AbortError') {
       const timeoutError = new Error('The request timed out. Please try again.');

@@ -2,14 +2,18 @@ import React, { useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AdminLayout from './components/layout/AdminLayout';
 import ProtectedRoute from './components/layout/ProtectedRoute';
-import EmptyState from './components/ui/EmptyState';
-import PageHeader from './components/ui/PageHeader';
 import { ADMIN_ROUTES } from './config/constants';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AdminProfilePage from './features/accounts/AdminProfilePage';
 import AdminLoginPage from './features/auth/AdminLoginPage';
 import ChangePasswordPage from './features/auth/ChangePasswordPage';
 import DashboardOverviewPage from './features/overview/DashboardOverviewPage';
+import ReportsPage from './features/reports/ReportsPage';
+import ReviewModerationPage from './features/reports/ReviewModerationPage';
+import SupportingDocumentsPage from './features/tutors/SupportingDocumentsPage';
+import TutorProfilesPage from './features/tutors/TutorProfilesPage';
+import UsersPage from './features/users/UsersPage';
+import './features/admin-management.css';
 
 function LoginRoute() {
   const { isAuthenticated, loading, administrator, restoreError, refreshAdministrator, clearSession } = useAuth();
@@ -88,18 +92,6 @@ function LoginRoute() {
   return <AdminLoginPage />;
 }
 
-function PlaceholderPage({ title }) {
-  return (
-    <div className="stack-md">
-      <PageHeader title={title} subtitle="Assigned to the Robe dashboard implementation" />
-      <EmptyState
-        title="Page integration pending"
-        message="This route is reserved for the corresponding Robe-owned feature."
-      />
-    </div>
-  );
-}
-
 export function App() {
   return (
     <BrowserRouter>
@@ -114,34 +106,13 @@ export function App() {
                 path={ADMIN_ROUTES.CHANGE_PASSWORD}
                 element={<ChangePasswordPage />}
               />
-              <Route
-                path={ADMIN_ROUTES.USERS}
-                element={<PlaceholderPage title="User management" />}
-              />
-              <Route
-                path={ADMIN_ROUTES.TUTOR_PROFILES}
-                element={<PlaceholderPage title="Tutor profiles" />}
-              />
-              <Route
-                path={ADMIN_ROUTES.DOCUMENTS}
-                element={<PlaceholderPage title="Document review" />}
-              />
-              <Route
-                path={ADMIN_ROUTES.REPORTS}
-                element={<PlaceholderPage title="Reports" />}
-              />
-              <Route
-                path={ADMIN_ROUTES.REVIEWS}
-                element={<PlaceholderPage title="Review moderation" />}
-              />
-              <Route
-                path={ADMIN_ROUTES.ACCOUNTS}
-                element={<PlaceholderPage title="Account governance" />}
-              />
-              <Route
-                path={ADMIN_ROUTES.STATISTICS}
-                element={<PlaceholderPage title="Statistics & activity" />}
-              />
+              <Route path={ADMIN_ROUTES.USERS} element={<UsersPage />} />
+              <Route path={ADMIN_ROUTES.TUTOR_PROFILES} element={<TutorProfilesPage />} />
+              <Route path={ADMIN_ROUTES.DOCUMENTS} element={<SupportingDocumentsPage />} />
+              <Route path={ADMIN_ROUTES.REPORTS} element={<ReportsPage />} />
+              <Route path={ADMIN_ROUTES.REVIEWS} element={<ReviewModerationPage />} />
+              <Route path={ADMIN_ROUTES.ACCOUNTS} element={<UsersPage />} />
+              <Route path={ADMIN_ROUTES.STATISTICS} element={<DashboardOverviewPage />} />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to={ADMIN_ROUTES.OVERVIEW} replace />} />

@@ -75,4 +75,20 @@ describe('administrator authentication state', () => {
     expect(screen.getByText('Signed in')).toBeInTheDocument();
     expect(mocks.dashboardSession.clear).not.toHaveBeenCalled();
   });
+
+  test('accepts the administrator role used by the backend', async () => {
+    mocks.loginAdministrator.mockResolvedValue({
+      user: { id: 'admin-1', role: 'administrator', mustChangePassword: false },
+    });
+    mocks.getCurrentAdministrator.mockResolvedValue({ id: 'admin-1', role: 'administrator' });
+    render(
+      <AuthProvider>
+        <AuthHarness />
+      </AuthProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    await waitFor(() => expect(screen.getByText('Signed in')).toBeInTheDocument());
+  });
 });

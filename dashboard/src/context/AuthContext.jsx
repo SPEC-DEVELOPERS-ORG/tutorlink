@@ -9,6 +9,10 @@ import { dashboardSession } from '../services/api/client';
 
 const AuthContext = createContext(null);
 
+function isAdministrator(user) {
+  return ['admin', 'administrator'].includes(String(user?.role || '').toLowerCase());
+}
+
 export function AuthProvider({ children }) {
   const [administrator, setAdministrator] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -22,7 +26,7 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (phoneNumber, password) => {
     const credentials = await loginAdministrator(phoneNumber, password);
-    if (credentials.user?.role !== 'admin') {
+    if (!isAdministrator(credentials.user)) {
       try {
         await logoutAdministrator();
       } catch {
@@ -50,7 +54,7 @@ export function AuthProvider({ children }) {
 
     try {
       const currentUser = await getCurrentAdministrator();
-      if (currentUser?.role !== 'admin') {
+      if (!isAdministrator(currentUser)) {
         clearSession();
         throw new Error('This account is not authorized to access the administrator dashboard.');
       }
@@ -76,7 +80,7 @@ export function AuthProvider({ children }) {
   const refreshAdministrator = useCallback(async () => {
     try {
       const currentUser = await getCurrentAdministrator();
-      if (currentUser?.role !== 'admin') {
+      if (!isAdministrator(currentUser)) {
         clearSession();
         setRestoreError('');
         const forbiddenError = new Error('This account is not authorized to access the administrator dashboard.');
@@ -131,7 +135,7 @@ export function AuthProvider({ children }) {
 
       try {
         let currentUser = await getCurrentAdministrator();
-        if (currentUser?.role !== 'admin') throw new Error('FORBIDDEN');
+        if (!isAdministrator(currentUser)) throw new Error('FORBIDDEN');
         if (active) setAdministrator(currentUser);
       } catch (error) {
         if (error?.code === 'SESSION_CHANGED') return;
@@ -147,7 +151,7 @@ export function AuthProvider({ children }) {
           try {
             await refreshAdministratorSession();
             const currentUser = await getCurrentAdministrator();
-            if (currentUser?.role !== 'admin') throw new Error('FORBIDDEN');
+            if (!isAdministrator(currentUser)) throw new Error('FORBIDDEN');
             if (active) setAdministrator(currentUser);
           } catch (refreshError) {
             if (!active || refreshError?.code === 'SESSION_CHANGED') return;
