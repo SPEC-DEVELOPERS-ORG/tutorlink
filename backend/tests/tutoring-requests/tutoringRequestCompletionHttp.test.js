@@ -64,11 +64,24 @@ test('completion request endpoints require a party role and pass authenticated i
   assert.equal(calls.at(-1)[2], 'parent-user');
 
   const confirmed = await fetch(`${baseUrl}/api/v1/requests/request-1/completion/confirm`, {
-    method: 'PATCH', headers: { Authorization: 'Bearer tutor-token' },
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer tutor-token', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completionAttemptId: 'attempt-1' }),
   });
   assert.equal(confirmed.status, 200);
   assert.equal(calls.at(-1)[0], 'confirm');
   assert.equal(calls.at(-1)[2], 'tutor-user');
+  assert.equal(calls.at(-1)[4], 'attempt-1');
+
+  const rejected = await fetch(`${baseUrl}/api/v1/requests/request-1/completion/reject`, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer parent-token', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completionAttemptId: 'attempt-2' }),
+  });
+  assert.equal(rejected.status, 200);
+  assert.equal(calls.at(-1)[0], 'reject');
+  assert.equal(calls.at(-1)[2], 'parent-user');
+  assert.equal(calls.at(-1)[4], 'attempt-2');
 });
 
 test('scheduled completion endpoint requires its bearer secret', async () => {

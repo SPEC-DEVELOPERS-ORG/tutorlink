@@ -2,11 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
 import createTutoringRequestService from '../../src/modules/tutoring-requests/application/tutoringRequestService.js';
+import { MAX_STATUS_HISTORY_ENTRIES } from '../../src/modules/tutoring-requests/infrastructure/models/TutoringRequest.js';
 
 const parentId = new mongoose.Types.ObjectId().toString();
 const tutorId = new mongoose.Types.ObjectId().toString();
 const otherId = new mongoose.Types.ObjectId().toString();
 const requestId = () => new mongoose.Types.ObjectId().toString();
+
+function comparable(value) {
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof mongoose.Types.ObjectId) return value.toHexString();
+  if (Array.isArray(value)) return value.map(comparable);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, comparable(item)]));
+  }
+  return value;
+}
 
 function matches(request, filter) {
   if (filter._id && String(request._id) !== String(filter._id)) return false;
@@ -21,6 +32,19 @@ function matches(request, filter) {
   if (filter.completionAttemptId !== undefined && typeof filter.completionAttemptId !== 'object' && request.completionAttemptId !== filter.completionAttemptId) return false;
   if (filter.completionPendingAt?.$lte && new Date(request.completionPendingAt ?? 0) > filter.completionPendingAt.$lte) return false;
   if (filter.completionPendingAt instanceof Date && new Date(request.completionPendingAt).getTime() !== filter.completionPendingAt.getTime()) return false;
+  for (const field of ['statusHistory', 'notificationEvents']) {
+    if (filter[field] === undefined) continue;
+    const expected = filter[field];
+    if (expected?.$elemMatch) continue;
+    const actual = request[field] ?? [];
+    if (expected?.$in) {
+      if (!expected.$in.some((candidate) => JSON.stringify(comparable(actual)) === JSON.stringify(comparable(candidate))) &&
+        !(expected.$in.includes(null) && request[field] === undefined)) return false;
+    } else if (JSON.stringify(comparable(actual)) !== JSON.stringify(comparable(expected))) return false;
+  }
+  if (filter.notificationEvents?.$elemMatch && !(request.notificationEvents ?? []).some((event) =>
+    Object.entries(filter.notificationEvents.$elemMatch).every(([key, value]) =>
+      key === 'deliveredAt' && value === null ? event.deliveredAt == null : event[key] === value))) return false;
   if (filter.$or && !filter.$or.some((condition) =>
     Object.entries(condition).every(([key, value]) => String(request[key]) === String(value)))) return false;
   return true;
@@ -209,11 +233,18 @@ test('completion confirmation is requested by either party and only the other pa
   const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
   assert.equal(completionPending.status, 'Completion Pending');
   assert.ok(completionPending.completionPendingAt instanceof Date);
+  assert.equal(typeof completionPending.completionAttemptId, 'string');
   assert.equal(state.delivered.at(-1).eventType, 'CompletionConfirmationRequested');
   assert.equal(String(state.delivered.at(-1).userId), tutorId);
-  await assert.rejects(state.service.confirmCompletion(pending.id, parentId, 'parent'), (error) => error.statusCode === 409);
+  await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor'), (error) =>
+    error.code === 'VALIDATION_FAILED' && error.statusCode === 400);
+  await assert.rejects(state.service.confirmCompletion(
+    pending.id, parentId, 'parent', completionPending.completionAttemptId,
+  ), (error) => error.statusCode === 409);
 
-  const completed = await state.service.confirmCompletion(pending.id, tutorId, 'tutor');
+  const completed = await state.service.confirmCompletion(
+    pending.id, tutorId, 'tutor', completionPending.completionAttemptId,
+  );
   assert.equal(completed.status, 'Completed');
   assert.equal(Object.hasOwn(completed, 'completionPendingAt'), false);
   assert.deepEqual(state.delivered.slice(-2).map((event) => event.eventType), ['CompletionConfirmed', 'ReviewAvailable']);
@@ -224,27 +255,70 @@ test('completion rejection returns the arrangement to Accepted and notifies the 
   const state = setup();
   const pending = await state.service.createRequest(parentId, submission);
   await state.service.acceptRequest(pending.id, tutorId);
-  await state.service.requestCompletion(pending.id, tutorId, 'tutor');
-  const rejected = await state.service.rejectCompletion(pending.id, parentId, 'parent');
+  const completionPending = await state.service.requestCompletion(pending.id, tutorId, 'tutor');
+  const rejected = await state.service.rejectCompletion(
+    pending.id, parentId, 'parent', completionPending.completionAttemptId,
+  );
   assert.equal(rejected.status, 'Accepted');
   assert.equal(Object.hasOwn(rejected, 'completionPendingAt'), false);
   assert.equal(state.delivered.at(-1).eventType, 'CompletionRejected');
   assert.equal(String(state.delivered.at(-1).userId), tutorId);
 });
 
+test('repeated completion attempts keep status and notification histories within their bounds', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+
+  for (let attempt = 0; attempt < MAX_STATUS_HISTORY_ENTRIES; attempt += 1) {
+    const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
+    await state.service.rejectCompletion(pending.id, tutorId, 'tutor', completionPending.completionAttemptId);
+  }
+
+  const request = MemoryRequest.documents[0];
+  assert.equal(request.status, 'Accepted');
+  assert.equal(request.statusHistory.length, MAX_STATUS_HISTORY_ENTRIES);
+  assert.ok(request.notificationEvents.length <= MAX_STATUS_HISTORY_ENTRIES);
+  assert.equal(request.notificationEvents.filter((event) => !event.deliveredAt).length, 0);
+});
+
+test('a full undelivered notification queue is retained and blocks a completion response', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  state.setNotificationFailure(true);
+  const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const request = MemoryRequest.documents[0];
+  request.notificationEvents.push(...Array.from({ length: MAX_STATUS_HISTORY_ENTRIES - 1 }, (_, index) => ({
+    eventType: 'CompletionConfirmationRequested',
+    recipientUserId: tutorId,
+    deduplicationKey: `request:${request._id}:backlog-${index}`,
+  })));
+  const beforeKeys = request.notificationEvents.map((event) => event.deduplicationKey);
+
+  await assert.rejects(state.service.rejectCompletion(
+    pending.id, tutorId, 'tutor', completionPending.completionAttemptId,
+  ), (error) => error.statusCode === 409);
+
+  assert.equal(request.status, 'Completion Pending');
+  assert.deepEqual(request.notificationEvents.map((event) => event.deduplicationKey), beforeKeys);
+  assert.equal(request.notificationEvents.length, MAX_STATUS_HISTORY_ENTRIES);
+  assert.equal(request.notificationEvents.filter((event) => !event.deliveredAt).length, MAX_STATUS_HISTORY_ENTRIES);
+});
+
 test('a delayed response cannot decide a newer completion attempt', async () => {
   const state = setup();
   const pending = await state.service.createRequest(parentId, submission);
   await state.service.acceptRequest(pending.id, tutorId);
-  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
   const request = MemoryRequest.documents[0];
-  const staleAttempt = request.completionAttemptId;
+  const staleAttempt = completionPending.completionAttemptId;
   MemoryRequest.beforeUpdate = () => {
     request.completionAttemptId = 'newer-completion-attempt';
     request.completionPendingBy = parentId;
   };
 
-  await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor'), (error) => error.statusCode === 409);
+  await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor', staleAttempt), (error) => error.statusCode === 409);
   assert.notEqual(request.completionAttemptId, staleAttempt);
   assert.equal(request.status, 'Completion Pending');
 });
@@ -256,7 +330,9 @@ test('completion responses continue to work for a pending attempt without an att
   await state.service.requestCompletion(pending.id, parentId, 'parent');
   delete MemoryRequest.documents[0].completionAttemptId;
 
-  const completed = await state.service.confirmCompletion(pending.id, tutorId, 'tutor');
+  const legacy = await state.service.getRequest(pending.id, tutorId);
+  assert.match(legacy.completionAttemptId, /^legacy-/);
+  const completed = await state.service.confirmCompletion(pending.id, tutorId, 'tutor', legacy.completionAttemptId);
   assert.equal(completed.status, 'Completed');
   assert.equal(state.delivered.at(-1).eventType, 'ReviewAvailable');
 });
@@ -265,12 +341,26 @@ test('a party may cancel while completion is pending and the pending completion 
   const state = setup();
   const pending = await state.service.createRequest(parentId, submission);
   await state.service.acceptRequest(pending.id, tutorId);
-  await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
   const cancelled = await state.service.cancelRequest(pending.id, tutorId, 'tutor');
   assert.equal(cancelled.status, 'Cancelled');
   assert.equal(Object.hasOwn(cancelled, 'completionPendingAt'), false);
   assert.equal(state.delivered.at(-1).eventType, 'ArrangementCancelled');
-  await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor'), (error) => error.statusCode === 409);
+  await assert.rejects(state.service.confirmCompletion(
+    pending.id, tutorId, 'tutor', completionPending.completionAttemptId,
+  ), (error) => error.statusCode === 409);
+});
+
+test('a cancellation whose observed status becomes stale conflicts without recording the wrong transition', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const request = MemoryRequest.documents[0];
+  MemoryRequest.beforeUpdate = () => { request.status = 'Completion Pending'; };
+
+  await assert.rejects(state.service.cancelRequest(pending.id, tutorId, 'tutor'), (error) => error.statusCode === 409);
+  assert.equal(request.status, 'Completion Pending');
+  assert.notEqual(request.statusHistory.at(-1).toStatus, 'Cancelled');
 });
 
 test('automatic completion is seven-day bounded, sends deduplicated outcomes, and is repeat safe', async () => {

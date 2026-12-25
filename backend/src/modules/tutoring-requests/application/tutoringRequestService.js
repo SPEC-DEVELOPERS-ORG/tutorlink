@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import TutoringRequestError from '../domain/TutoringRequestError.js';
+import { MAX_STATUS_HISTORY_ENTRIES } from '../infrastructure/models/TutoringRequest.js';
 
 const requestInputFields = [
   'learnerGradeLevel',
@@ -37,6 +38,22 @@ function idString(value) {
   return value == null ? undefined : String(value._id ?? value.id ?? value);
 }
 
+function legacyCompletionAttemptId(request) {
+  const pendingAt = request.completionPendingAt == null ? null : new Date(request.completionPendingAt);
+  if (!pendingAt || Number.isNaN(pendingAt.getTime())) return null;
+  return `legacy-${pendingAt.getTime()}-${String(request.completionPendingBy ?? 'system')}`;
+}
+
+function plainArray(values) {
+  return Array.isArray(values)
+    ? values.map((value) => (typeof value?.toObject === 'function' ? value.toObject() : { ...value }))
+    : [];
+}
+
+function exactArrayCondition(values) {
+  return values.length ? values : { $in: [[], null] };
+}
+
 function requestDto(request) {
   if (!request) return null;
   const value = typeof request.toObject === 'function' ? request.toObject() : request;
@@ -60,6 +77,10 @@ function requestDto(request) {
   if (value.cancelledAt !== undefined) dto.cancelledAt = value.cancelledAt;
   if (value.cancellationReason !== undefined) dto.cancellationReason = value.cancellationReason;
   if (value.completionPendingAt !== undefined) dto.completionPendingAt = value.completionPendingAt;
+  if (value.status === 'Completion Pending') {
+    const completionAttemptId = value.completionAttemptId || legacyCompletionAttemptId(value);
+    if (completionAttemptId) dto.completionAttemptId = String(completionAttemptId);
+  }
   if (Array.isArray(value.statusHistory)) {
     dto.statusHistory = value.statusHistory.map((entry) => ({
       ...(entry.fromStatus ? { fromStatus: entry.fromStatus } : {}),
@@ -129,13 +150,12 @@ export default function createTutoringRequestService({
       eventType,
       recipientUserId,
       deduplicationKey: `request:${requestId}:${eventKey}:${recipientUserId}`,
+      createdAt: now(),
     };
   }
 
   function getCompletionAttemptId(request) {
-    if (request.completionAttemptId) return request.completionAttemptId;
-    if (!(request.completionPendingAt instanceof Date) || Number.isNaN(request.completionPendingAt.getTime())) return null;
-    return `legacy-${request.completionPendingAt.getTime()}-${String(request.completionPendingBy ?? 'system')}`;
+    return request.completionAttemptId || legacyCompletionAttemptId(request);
   }
 
   function completionAttemptFilter(request) {
@@ -202,27 +222,29 @@ export default function createTutoringRequestService({
     return requestDto(updated);
   }
 
-  async function transitionCompletion({ requestId, userId, role, action }) {
+  async function transitionCompletion({ requestId, userId, role, action, completionAttemptId: suppliedAttemptId }) {
     const request = await getOwnedRequest(requestId, userId);
     const changedAt = now();
     const completionAttemptId = action === 'request' ? randomUUID() : getCompletionAttemptId(request);
+    if (action !== 'request' && (typeof suppliedAttemptId !== 'string' || !suppliedAttemptId.trim())) {
+      fail('VALIDATION_FAILED', 'completionAttemptId is required to respond to a completion request.', 400);
+    }
+    if (action !== 'request' && suppliedAttemptId !== completionAttemptId) {
+      fail('INVALID_STATE_TRANSITION', 'The completion request changed before the response was applied.', 409);
+    }
     let update;
     let requiredStatus;
+    let statusHistoryEntry;
+    let newEvents;
+    let nextStatus;
     if (action === 'request') {
       requiredStatus = 'Accepted';
-      update = {
-        $set: {
-          status: 'Completion Pending',
-          completionPendingAt: changedAt,
-          completionPendingBy: userId,
-          completionAttemptId,
-        },
-        $push: {
-          statusHistory: { fromStatus: 'Accepted', toStatus: 'Completion Pending', actorType: role, actorUserId: userId, changedAt },
-          notificationEvents: addNotificationEvent('CompletionConfirmationRequested',
-            role === 'parent' ? request.tutorId : request.parentId, request._id, `completion-requested-${completionAttemptId}`),
-        },
+      nextStatus = 'Completion Pending';
+      statusHistoryEntry = {
+        fromStatus: 'Accepted', toStatus: nextStatus, actorType: role, actorUserId: userId, changedAt,
       };
+      newEvents = [addNotificationEvent('CompletionConfirmationRequested',
+        role === 'parent' ? request.tutorId : request.parentId, request._id, `completion-requested-${completionAttemptId}`)];
     } else {
       requiredStatus = 'Completion Pending';
       if (!request.completionPendingBy || !completionAttemptId) {
@@ -232,8 +254,8 @@ export default function createTutoringRequestService({
         fail('INVALID_STATE_TRANSITION', 'The other party must respond to the completion request.', 409);
       }
       const originalRequester = request.completionPendingBy;
-      const status = action === 'confirm' ? 'Completed' : 'Accepted';
-      const events = action === 'confirm'
+      nextStatus = action === 'confirm' ? 'Completed' : 'Accepted';
+      newEvents = action === 'confirm'
         ? [
           addNotificationEvent(
             'CompletionConfirmed', originalRequester, request._id, `completion-confirmed-${completionAttemptId}`,
@@ -241,20 +263,40 @@ export default function createTutoringRequestService({
           addNotificationEvent('ReviewAvailable', request.parentId, request._id, `review-available-${completionAttemptId}`),
         ]
         : [addNotificationEvent('CompletionRejected', originalRequester, request._id, `completion-rejected-${completionAttemptId}`)];
-      update = {
-        $set: { status },
-        $unset: { completionPendingAt: 1, completionPendingBy: 1, completionAttemptId: 1 },
-        $push: {
-          statusHistory: { fromStatus: 'Completion Pending', toStatus: status, actorType: role, actorUserId: userId, changedAt },
-          notificationEvents: { $each: events },
-        },
+      statusHistoryEntry = {
+        fromStatus: 'Completion Pending', toStatus: nextStatus, actorType: role, actorUserId: userId, changedAt,
       };
     }
+    const statusHistory = plainArray(request.statusHistory);
+    const notificationEvents = plainArray(request.notificationEvents);
+    const pendingEvents = notificationEvents
+      .filter((event) => !event.deliveredAt)
+      .map((event) => ({ ...event, createdAt: event.createdAt ?? changedAt }));
+    if (pendingEvents.length + newEvents.length > MAX_STATUS_HISTORY_ENTRIES) {
+      fail('INVALID_STATE_TRANSITION', 'Pending notifications must be delivered before this completion transition can continue.', 409);
+    }
+    update = {
+      $set: {
+        status: nextStatus,
+        statusHistory: [...statusHistory, statusHistoryEntry].slice(-MAX_STATUS_HISTORY_ENTRIES),
+        notificationEvents: [...pendingEvents, ...newEvents],
+        ...(action === 'request' ? {
+          completionPendingAt: changedAt,
+          completionPendingBy: userId,
+          completionAttemptId,
+        } : {}),
+      },
+      ...(action === 'request' ? {} : {
+        $unset: { completionPendingAt: 1, completionPendingBy: 1, completionAttemptId: 1 },
+      }),
+    };
     const updated = await TutoringRequest.findOneAndUpdate(
       {
         _id: request._id,
         status: requiredStatus,
         ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+        statusHistory: exactArrayCondition(statusHistory),
+        notificationEvents: exactArrayCondition(notificationEvents),
         ...(action !== 'request' ? {
           ...completionAttemptFilter(request),
           completionPendingBy: { $eq: request.completionPendingBy, $ne: userId },
@@ -397,8 +439,12 @@ export default function createTutoringRequestService({
     withdrawRequest,
     cancelRequest,
     requestCompletion: (requestId, userId, role) => transitionCompletion({ requestId, userId, role, action: 'request' }),
-    confirmCompletion: (requestId, userId, role) => transitionCompletion({ requestId, userId, role, action: 'confirm' }),
-    rejectCompletion: (requestId, userId, role) => transitionCompletion({ requestId, userId, role, action: 'reject' }),
+    confirmCompletion: (requestId, userId, role, completionAttemptId) => transitionCompletion({
+      requestId, userId, role, action: 'confirm', completionAttemptId,
+    }),
+    rejectCompletion: (requestId, userId, role, completionAttemptId) => transitionCompletion({
+      requestId, userId, role, action: 'reject', completionAttemptId,
+    }),
     runAutomaticCompletionBatch,
   };
 }
