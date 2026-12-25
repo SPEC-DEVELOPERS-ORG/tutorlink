@@ -120,7 +120,7 @@ test('initial submission creates a revision and approval publishes without verif
   assert.deepEqual(context.submittedDocumentMarks[0], {
     tutorId: 'tutor-1',
     documentIds: ['doc-1'],
-    options: { submittedAt: result.revision.submittedAt, session: { id: 'session-1' } },
+    options: { submittedAt: result.revision.submittedAt, revisionId: result.revision._id, session: { id: 'session-1' } },
   });
   const decision = await decide(context, 'approve', undefined, result.revision);
   assert.equal(decision.profile.approvalStatus, 'Approved');

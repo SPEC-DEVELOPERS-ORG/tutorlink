@@ -107,7 +107,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     await documents.markDocumentsSubmitted(
       profile._id,
       documentIdsAfterChanges(documentState),
-      { submittedAt: revision.submittedAt, session },
+      { submittedAt: revision.submittedAt, revisionId: revision._id, session },
     );
     revision.reviewerUserId = undefined;
     revision.reviewedAt = undefined;
@@ -116,7 +116,10 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     await profiles.saveRevision(revision, { session });
     profile.currentRevisionId = revision._id;
     if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Submitted';
-    if (revision.revisionType === 'InitialSubmission' || changesCredentials(revision)) profile.credentialStatus = 'Pending';
+    if (revision.revisionType === 'InitialSubmission' || changesCredentials(revision)) {
+      profile.credentialStatus = 'Pending';
+      profile.credentialRevisionId = revision._id;
+    }
     await profiles.save(profile, { session });
     return { revision, event };
   }
