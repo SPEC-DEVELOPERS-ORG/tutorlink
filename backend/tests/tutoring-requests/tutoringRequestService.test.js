@@ -203,11 +203,6 @@ function setup({ eligible = true, failNotifications = false, failAudit = false, 
         return { options };
       },
     },
-    getRequestContactDetails: async (id) => {
-      if (String(id) === parentId) return { fullName: 'Parent Example', accountStatus: 'active', phoneNumber: '+251911111111' };
-      if (String(id) === tutorId) return { fullName: 'Tutor Example', accountStatus: 'active', phoneNumber: '+251922222222' };
-      return null;
-    },
     notifications: {
       create: async (event) => {
         if (shouldFailNotifications) throw new Error('temporary notification failure');
@@ -330,6 +325,26 @@ test('cancellation retries with the current status when completion starts concur
   assert.equal(cancelled.status, 'Cancelled');
   assert.equal(record.statusHistory.at(-1).fromStatus, 'Completion Pending');
   assert.equal(record.statusHistory.at(-1).toStatus, 'Cancelled');
+});
+
+test('cancellation completes without dropping pending notices when the notification queue is full', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const request = MemoryRequest.documents[0];
+  state.setNotificationFailure(true);
+  request.notificationEvents = Array.from({ length: MAX_STATUS_HISTORY_ENTRIES }, (_, index) => ({
+    eventType: 'RequestAccepted',
+    recipientUserId: parentId,
+    deduplicationKey: `retained-pending-${index}`,
+  }));
+  const retainedKeys = request.notificationEvents.map((event) => event.deduplicationKey);
+
+  const cancelled = await state.service.cancelRequest(pending.id, tutorId, 'tutor');
+
+  assert.equal(cancelled.status, 'Cancelled');
+  assert.deepEqual(request.notificationEvents.map((event) => event.deduplicationKey), retainedKeys);
+  assert.equal(request.notificationEvents.length, MAX_STATUS_HISTORY_ENTRIES);
 });
 
 test('compacting delivered notifications preserves every undelivered event', async () => {

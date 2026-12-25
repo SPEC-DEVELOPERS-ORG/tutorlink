@@ -66,6 +66,17 @@ function appendBounded(push, field, value, limit) {
   push[field] = { $each: [value], $slice: -limit };
 }
 
+function notificationArrayCapacityFilter() {
+  return {
+    $expr: {
+      $lt: [
+        { $size: { $ifNull: ['$notificationEvents', []] } },
+        MAX_NOTIFICATION_EVENTS,
+      ],
+    },
+  };
+}
+
 function requestDto(request) {
   if (!request) return null;
   const value = typeof request.toObject === 'function' ? request.toObject() : request;
@@ -198,6 +209,43 @@ export default function createTutoringRequestService({
     ).exec();
   }
 
+  async function updateWithNotificationCapacity({ requestId, userId, filter, update, expectedStatus, retryCount = 0 }) {
+    const updated = await TutoringRequest.findOneAndUpdate(
+      { ...filter, ...notificationArrayCapacityFilter() },
+      update,
+      { new: true, runValidators: true },
+    ).exec();
+    if (updated) return updated;
+
+    let latest;
+    try {
+      latest = await getOwnedRequest(requestId, userId);
+    } catch (error) {
+      if (error?.statusCode === 404) return null;
+      throw error;
+    }
+    if (latest.status !== expectedStatus) return null;
+    if ((latest.notificationEvents ?? []).length < MAX_NOTIFICATION_EVENTS) return null;
+    if (retryCount >= 2) {
+      fail('NOTIFICATION_QUEUE_FULL', 'Pending request notifications must be retried before another transition can be recorded.', 503);
+    }
+
+    await prepareNotificationAppend(latest);
+    latest = await getOwnedRequest(requestId, userId);
+    if (latest.status !== expectedStatus) return null;
+    if ((latest.notificationEvents ?? []).length >= MAX_NOTIFICATION_EVENTS) {
+      fail('NOTIFICATION_QUEUE_FULL', 'Pending request notifications must be retried before another transition can be recorded.', 503);
+    }
+    return updateWithNotificationCapacity({
+      requestId,
+      userId,
+      filter,
+      update,
+      expectedStatus,
+      retryCount: retryCount + 1,
+    });
+  }
+
   async function getOwnedRequest(requestId, userId, { includeAddress = false, status } = {}) {
     if (!mongoose.isValidObjectId(requestId)) fail('RESOURCE_NOT_FOUND', 'Tutoring request not found.', 404);
     const filter = {
@@ -237,26 +285,57 @@ export default function createTutoringRequestService({
         },
       },
     };
+    let notificationEvent;
     if (notificationEventType) {
-      appendBounded(update.$push, 'notificationEvents', addNotificationEvent(
+      notificationEvent = addNotificationEvent(
         notificationEventType,
         role === 'parent' ? request.tutorId : request.parentId,
         request._id,
         `${toStatus.toLowerCase().replaceAll(' ', '-')}-${changedAt.getTime()}`,
-      ), MAX_NOTIFICATION_EVENTS);
+      );
+      appendBounded(update.$push, 'notificationEvents', notificationEvent, MAX_NOTIFICATION_EVENTS);
     }
     if (cancellation) {
       update.$unset = { completionPendingAt: 1, completionPendingBy: 1, completionAttemptId: 1 };
     }
-    const updated = await TutoringRequest.findOneAndUpdate(
-      {
-        _id: request._id,
-        status: cancellation ? currentStatus : { $in: fromStatuses },
-        ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
-      },
-      update,
-      { new: true, runValidators: true },
-    ).exec();
+    const filter = {
+      _id: request._id,
+      status: cancellation ? currentStatus : { $in: fromStatuses },
+      ...(role === 'parent' ? { parentId: userId } : { tutorId: userId }),
+    };
+    let updated;
+    try {
+      updated = notificationEventType
+        ? await updateWithNotificationCapacity({ requestId, userId, filter, update, expectedStatus: currentStatus })
+        : await TutoringRequest.findOneAndUpdate(filter, update, { new: true, runValidators: true }).exec();
+    } catch (error) {
+      if (!cancellation || error?.code !== 'NOTIFICATION_QUEUE_FULL') throw error;
+      const cancellationUpdate = {
+        $set: update.$set,
+        $push: { statusHistory: update.$push.statusHistory },
+        ...(update.$unset ? { $unset: update.$unset } : {}),
+      };
+      updated = await TutoringRequest.findOneAndUpdate(
+        filter,
+        cancellationUpdate,
+        { new: true, runValidators: true },
+      ).exec();
+      if (!updated) fail('INVALID_STATE_TRANSITION', 'This request changed before the operation could be applied.', 409);
+      try {
+        await notifications.create({
+          userId: notificationEvent.recipientUserId,
+          eventType: notificationEvent.eventType,
+          message: notificationDetails[notificationEvent.eventType],
+          relatedResourceType: 'tutoringRequest',
+          relatedResourceId: request._id,
+          deduplicationKey: notificationEvent.deduplicationKey,
+        });
+      } catch {
+        // Cancellation can finish while the durable notification queue is full.
+      }
+      await dispatchPendingNotifications(updated);
+      return requestDto(updated);
+    }
     if (!updated) {
       if (cancellation && retryCount < 2) {
         try {
