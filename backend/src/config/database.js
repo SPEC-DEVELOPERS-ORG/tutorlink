@@ -8,6 +8,7 @@ import StorageCleanupJob from "../modules/tutor-verification/infrastructure/mode
 import Notification from "../modules/notifications/infrastructure/models/Notification.js";
 import TutoringRequest from "../modules/tutoring-requests/infrastructure/models/TutoringRequest.js";
 import Review from "../modules/reviews/infrastructure/models/Review.js";
+import Report from "../modules/administration/infrastructure/models/Report.js";
 
 export const isDatabaseConnected = () => {
   return mongoose.connection.readyState === 1;
@@ -47,6 +48,7 @@ export const connectDatabase = async () => {
       Notification.createIndexes(),
       TutoringRequest.createIndexes(),
       Review.createIndexes(),
+      Report.createIndexes(),
     ]);
 
     console.log("MongoDB connected successfully.");
