@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Text } from 'react-native';
 import { ScreenContainer } from '../../../components/ScreenContainer';
 import { AppButton } from '../../../components/AppButton';
+import { BrandLogo } from '../../../components/BrandLogo';
 import { useAuth } from '../../../context/AuthContext';
 
 export function TutorHomeScreen({ navigation }) {
@@ -26,6 +27,7 @@ export function TutorHomeScreen({ navigation }) {
 
   return (
     <ScreenContainer>
+      <BrandLogo variant="full" />
       <Text style={{ fontSize: 22, fontWeight: '700' }}>Tutor dashboard</Text>
       <Text>Manage your profile, supporting documents, and review status.</Text>
       {logoutMessage ? <Text accessibilityRole="alert">{logoutMessage}</Text> : null}
@@ -37,6 +39,11 @@ export function TutorHomeScreen({ navigation }) {
         title="Documents and review status"
         variant="secondary"
         onPress={() => navigation.navigate('TutorDocuments')}
+      />
+      <AppButton
+        title="Incoming requests"
+        variant="secondary"
+        onPress={() => navigation.navigate('RequestsList')}
       />
       <AppButton
         title="Change password"
