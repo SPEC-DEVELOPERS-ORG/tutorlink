@@ -42,6 +42,7 @@ test('notification listing scopes queries to the owner and returns global unread
         message: 'A new request is available.',
         relatedResourceType: 'tutoringRequest',
         relatedResourceId: 'request-1',
+        completionAttemptId: 'completion-attempt-1',
         isRead: false,
         createdAt: new Date('2025-01-01T00:00:00.000Z'),
         deduplicationKey: 'private-key',
@@ -71,6 +72,7 @@ test('notification listing scopes queries to the owner and returns global unread
     createdAt: new Date('2025-01-01T00:00:00.000Z'),
     relatedResourceType: 'tutoringRequest',
     relatedResourceId: 'request-1',
+    completionAttemptId: 'completion-attempt-1',
   });
   assert.equal('userId' in result.data[0], false);
   assert.equal('deduplicationKey' in result.data[0], false);

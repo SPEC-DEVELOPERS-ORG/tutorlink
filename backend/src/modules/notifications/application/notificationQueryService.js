@@ -6,6 +6,7 @@ const notificationProjection = [
   'message',
   'relatedResourceType',
   'relatedResourceId',
+  'completionAttemptId',
   'isRead',
   'createdAt',
 ].join(' ');
@@ -25,6 +26,9 @@ function toNotificationDto(notification) {
   }
   if (notification.relatedResourceId != null) {
     dto.relatedResourceId = String(notification.relatedResourceId);
+  }
+  if (notification.completionAttemptId != null) {
+    dto.completionAttemptId = notification.completionAttemptId;
   }
   return dto;
 }

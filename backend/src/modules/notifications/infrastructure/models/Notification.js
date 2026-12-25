@@ -37,6 +37,7 @@ const notificationSchema = new mongoose.Schema(
       enum: ['tutoringRequest', 'tutorProfile', 'verificationDocument', 'review', 'user', 'report'],
     },
     relatedResourceId: mongoose.Schema.Types.ObjectId,
+    completionAttemptId: String,
     deduplicationKey: { type: String, required: true, select: false },
     isRead: { type: Boolean, required: true, default: false },
   },

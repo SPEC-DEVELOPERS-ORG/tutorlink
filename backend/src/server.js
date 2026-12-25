@@ -67,6 +67,7 @@ const tutoringRequestModule = createTutoringRequestModule({
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   requestNotifications: notificationModule.requestNotifications,
   schedulerSecret: config.scheduler.secret,
+  withDatabaseTransaction,
 });
 const administrationModule = createAdministrationModule({
   authenticate: authModule.authenticate,

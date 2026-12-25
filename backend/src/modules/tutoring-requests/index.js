@@ -3,6 +3,7 @@ import createTutoringRequestService from './application/tutoringRequestService.j
 import createTutoringRequestController from './presentation/tutoringRequestController.js';
 import createTutoringRequestRoutes from './presentation/tutoringRequestRoutes.js';
 import createScheduledCompletionRoutes from './presentation/scheduledCompletionRoutes.js';
+import AuditLog from '../administration/infrastructure/models/AuditLog.js';
 
 export default function createTutoringRequestModule({
   authenticate,
@@ -10,6 +11,7 @@ export default function createTutoringRequestModule({
   getTutorEligibility,
   requestNotifications,
   schedulerSecret,
+  withDatabaseTransaction,
   models = {},
 }) {
   if (typeof getTutorEligibility !== 'function') {
@@ -22,6 +24,8 @@ export default function createTutoringRequestModule({
     TutoringRequest: models.TutoringRequest ?? TutoringRequest,
     getTutorEligibility,
     notifications: requestNotifications,
+    AuditLog: models.AuditLog ?? AuditLog,
+    withDatabaseTransaction,
   });
   const controller = createTutoringRequestController({ service });
   const routes = createTutoringRequestRoutes({ controller, authenticate, authorizeRoles });

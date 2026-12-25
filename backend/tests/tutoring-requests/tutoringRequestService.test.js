@@ -76,13 +76,24 @@ class MemoryRequest {
   }
 
   static find(filter) {
-    const query = { offset: 0, pageSize: Infinity };
-    query.sort = () => query;
+    const query = { offset: 0, pageSize: Infinity, sortFields: null };
+    query.sort = (fields) => { query.sortFields = fields; return query; };
     query.skip = (value) => { query.offset = value; return query; };
     query.limit = (value) => { query.pageSize = value; return query; };
-    query.exec = async () => MemoryRequest.documents
-      .filter((request) => matches(request, filter))
-      .slice(query.offset, query.offset + query.pageSize);
+    query.exec = async () => {
+      const requests = MemoryRequest.documents.filter((request) => matches(request, filter));
+      if (query.sortFields) {
+        requests.sort((left, right) => {
+          for (const [field, direction] of Object.entries(query.sortFields)) {
+            const a = left[field] == null ? 0 : new Date(left[field]).getTime();
+            const b = right[field] == null ? 0 : new Date(right[field]).getTime();
+            if (a !== b) return (a - b) * direction;
+          }
+          return String(left._id).localeCompare(String(right._id));
+        });
+      }
+      return requests.slice(query.offset, query.offset + query.pageSize);
+    };
     return query;
   }
 
@@ -116,6 +127,11 @@ class MemoryRequest {
   static updateOne(filter, update) {
     return {
       exec: async () => {
+        if (update.$set?.notificationRetryAt) {
+          const request = MemoryRequest.documents.find((entry) => String(entry._id) === String(filter._id));
+          if (request) request.notificationRetryAt = update.$set.notificationRetryAt;
+          return;
+        }
         const request = MemoryRequest.documents.find((entry) =>
           String(entry._id) === String(filter._id) &&
           entry.notificationEvents.some((event) => event.deduplicationKey === filter.notificationEvents.$elemMatch.deduplicationKey && !event.deliveredAt));
@@ -131,6 +147,7 @@ class MemoryRequest {
 function setup({ eligible = true, failNotifications = false, now = () => new Date('2026-12-23T10:00:00.000Z') } = {}) {
   MemoryRequest.documents = [];
   const delivered = [];
+  const auditEntries = [];
   let shouldFailNotifications = failNotifications;
   const service = createTutoringRequestService({
     TutoringRequest: MemoryRequest,
@@ -141,9 +158,11 @@ function setup({ eligible = true, failNotifications = false, now = () => new Dat
         delivered.push(event);
       },
     },
+    AuditLog: { create: async (records) => { auditEntries.push(...records); } },
+    withDatabaseTransaction: async (work) => work({}),
     now,
   });
-  return { service, delivered, setNotificationFailure: (value) => { shouldFailNotifications = value; } };
+  return { service, delivered, auditEntries, setNotificationFailure: (value) => { shouldFailNotifications = value; } };
 }
 
 const submission = {
@@ -235,6 +254,7 @@ test('completion confirmation is requested by either party and only the other pa
   assert.ok(completionPending.completionPendingAt instanceof Date);
   assert.equal(typeof completionPending.completionAttemptId, 'string');
   assert.equal(state.delivered.at(-1).eventType, 'CompletionConfirmationRequested');
+  assert.equal(state.delivered.at(-1).completionAttemptId, completionPending.completionAttemptId);
   assert.equal(String(state.delivered.at(-1).userId), tutorId);
   await assert.rejects(state.service.confirmCompletion(pending.id, tutorId, 'tutor'), (error) =>
     error.code === 'VALIDATION_FAILED' && error.statusCode === 400);
@@ -306,6 +326,28 @@ test('a full undelivered notification queue is retained and blocks a completion 
   assert.equal(request.notificationEvents.filter((event) => !event.deliveredAt).length, MAX_STATUS_HISTORY_ENTRIES);
 });
 
+test('a completion response retries a full notification queue before rejecting the response', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const completionPending = await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const request = MemoryRequest.documents[0];
+  state.setNotificationFailure(true);
+  request.notificationEvents.push(...Array.from({ length: MAX_STATUS_HISTORY_ENTRIES - request.notificationEvents.length }, (_, index) => ({
+    eventType: 'CompletionConfirmationRequested',
+    recipientUserId: tutorId,
+    deduplicationKey: `backlog-${index}`,
+  })));
+
+  state.setNotificationFailure(false);
+  const result = await state.service.rejectCompletion(
+    pending.id, tutorId, 'tutor', completionPending.completionAttemptId,
+  );
+
+  assert.equal(result.status, 'Accepted');
+  assert.ok(request.notificationEvents.every((event) => event.deliveredAt instanceof Date));
+});
+
 test('a delayed response cannot decide a newer completion attempt', async () => {
   const state = setup();
   const pending = await state.service.createRequest(parentId, submission);
@@ -351,16 +393,35 @@ test('a party may cancel while completion is pending and the pending completion 
   ), (error) => error.statusCode === 409);
 });
 
-test('a cancellation whose observed status becomes stale conflicts without recording the wrong transition', async () => {
+test('a cancellation conflicts when the observed status becomes terminal', async () => {
   const state = setup();
   const pending = await state.service.createRequest(parentId, submission);
   await state.service.acceptRequest(pending.id, tutorId);
   const request = MemoryRequest.documents[0];
-  MemoryRequest.beforeUpdate = () => { request.status = 'Completion Pending'; };
+  MemoryRequest.beforeUpdate = () => { request.status = 'Completed'; };
 
   await assert.rejects(state.service.cancelRequest(pending.id, tutorId, 'tutor'), (error) => error.statusCode === 409);
-  assert.equal(request.status, 'Completion Pending');
+  assert.equal(request.status, 'Completed');
   assert.notEqual(request.statusHistory.at(-1).toStatus, 'Cancelled');
+});
+
+test('cancellation retries against Completion Pending when that state wins the first race', async () => {
+  const state = setup();
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const request = MemoryRequest.documents[0];
+  MemoryRequest.beforeUpdate = () => {
+    request.status = 'Completion Pending';
+    request.completionPendingAt = new Date('2026-12-23T10:01:00.000Z');
+    request.completionPendingBy = parentId;
+    request.completionAttemptId = 'active-attempt';
+  };
+
+  const cancelled = await state.service.cancelRequest(pending.id, tutorId, 'tutor');
+
+  assert.equal(cancelled.status, 'Cancelled');
+  assert.equal(request.statusHistory.at(-1).fromStatus, 'Completion Pending');
+  assert.equal(request.statusHistory.at(-1).toStatus, 'Cancelled');
 });
 
 test('automatic completion is seven-day bounded, sends deduplicated outcomes, and is repeat safe', async () => {
@@ -379,6 +440,9 @@ test('automatic completion is seven-day bounded, sends deduplicated outcomes, an
     'CompletionConfirmedAutomatically', 'CompletionConfirmedAutomatically', 'ReviewAvailable',
   ]);
   assert.equal(new Set(state.delivered.slice(-3).map((event) => event.deduplicationKey)).size, 3);
+  assert.equal(state.auditEntries.length, 1);
+  assert.equal(state.auditEntries[0].action, 'TUTORING_REQUEST_AUTO_COMPLETED');
+  assert.equal(state.auditEntries[0].actorType, 'System');
   assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 0, completed: 0 });
 });
 
@@ -418,6 +482,67 @@ test('the scheduler retries retained completion notifications for already-comple
   assert.ok(due.notificationEvents.filter((event) => autoEvents.includes(event.deduplicationKey))
     .every((event) => event.deliveredAt instanceof Date));
   assert.equal(completionPending.status, 'Completion Pending');
+});
+
+test('completed notification retries get a separate batch allowance when due requests fill the batch', async () => {
+  const current = new Date('2026-12-23T10:00:00.000Z');
+  const state = setup({ now: () => current });
+  const due = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(due.id, tutorId);
+  const dueRecord = MemoryRequest.documents.find((item) => String(item._id) === due.id);
+  await state.service.requestCompletion(due.id, parentId, 'parent');
+  dueRecord.completionPendingAt = new Date(current.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+  const alreadyCompleted = await state.service.createRequest(parentId, submission);
+  const retryRecord = MemoryRequest.documents.find((item) => String(item._id) === alreadyCompleted.id);
+  retryRecord.status = 'Completed';
+  retryRecord.notificationEvents.push({
+    eventType: 'ReviewAvailable', recipientUserId: parentId, deduplicationKey: 'retained-completed-event',
+  });
+  state.setNotificationFailure(true);
+
+  const batch = await state.service.runAutomaticCompletionBatch({ limit: 1 });
+
+  assert.deepEqual(batch, { examined: 2, completed: 1 });
+  assert.equal(dueRecord.status, 'Completed');
+  assert.equal(retryRecord.notificationEvents.at(-1).deliveredAt, undefined);
+  assert.ok(retryRecord.notificationRetryAt instanceof Date);
+});
+
+test('repeated notification failures rotate through completed requests', async () => {
+  let tick = new Date('2026-12-23T10:00:00.000Z').getTime();
+  const state = setup({ failNotifications: true, now: () => new Date(tick++) });
+  const first = await state.service.createRequest(parentId, submission);
+  const firstRecord = MemoryRequest.documents.find((item) => String(item._id) === first.id);
+  firstRecord.status = 'Completed';
+  const second = await state.service.createRequest(parentId, submission);
+  const secondRecord = MemoryRequest.documents.find((item) => String(item._id) === second.id);
+  secondRecord.status = 'Completed';
+
+  await state.service.runAutomaticCompletionBatch({ limit: 1 });
+  await state.service.runAutomaticCompletionBatch({ limit: 1 });
+
+  assert.ok(firstRecord.notificationRetryAt instanceof Date);
+  assert.ok(secondRecord.notificationRetryAt instanceof Date);
+});
+
+test('the scheduler leaves a due completion pending while its undelivered event queue has no room', async () => {
+  const current = new Date('2026-12-23T10:00:00.000Z');
+  const state = setup({ failNotifications: true, now: () => current });
+  const pending = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(pending.id, tutorId);
+  const completion = await state.service.requestCompletion(pending.id, parentId, 'parent');
+  const request = MemoryRequest.documents[0];
+  request.completionPendingAt = new Date(current.getTime() - 7 * 24 * 60 * 60 * 1000);
+  request.notificationEvents.push(...Array.from({ length: MAX_STATUS_HISTORY_ENTRIES - request.notificationEvents.length }, (_, index) => ({
+    eventType: 'CompletionConfirmationRequested', recipientUserId: tutorId, deduplicationKey: `blocked-${index}`,
+  })));
+
+  const result = await state.service.runAutomaticCompletionBatch();
+
+  assert.equal(result.completed, 0);
+  assert.equal(request.status, 'Completion Pending');
+  assert.equal(request.completionAttemptId, completion.completionAttemptId);
 });
 
 test('request lists are owner-scoped and return effective pagination metadata', async () => {
