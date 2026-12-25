@@ -28,6 +28,7 @@ export const en = {
     FORBIDDEN: 'You do not have permission to perform this action.',
     RESOURCE_NOT_FOUND: 'The requested item could not be found.',
     DUPLICATE_RESOURCE: 'This item already exists.',
+    TUTOR_NOT_ELIGIBLE: 'This tutor is not currently available to accept tutoring requests.',
     INVALID_STATE_TRANSITION: 'This action is not allowed in the current status.',
     CONFLICT: 'This item has changed. Please refresh and try again.',
     INTERNAL_SERVER_ERROR: 'An unexpected server error occurred. Please try again later.',
@@ -139,5 +140,14 @@ export const en = {
       neighborhoodInvalid: 'Please select a valid neighborhood from the list.',
       scheduleRequired: 'Please select a preferred schedule.',
     },
+  },
+  requestSubmission: {
+    previewBanner: 'UI Preview Mode (no tutor selected): You can inspect and validate the form here, but submitting requires a real tutor selected from Tutor Search (H4).',
+    successTitle: 'Request Submitted',
+    successMessage: 'Your tutoring request has been sent and is waiting for the tutor to respond.',
+    statusLabel: 'Status',
+    requestIdLabel: 'Request ID',
+    submittedAtLabel: 'Submitted',
+    nextStepsNotice: 'Contact details and the optional service address remain hidden until the tutor accepts your request.',
   },
 };
