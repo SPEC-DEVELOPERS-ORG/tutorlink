@@ -14,7 +14,11 @@ export function EmptyState({
 }) {
   return (
     <Card style={[styles.container, style]}>
-      <View style={styles.iconCircle}>
+      <View
+        style={styles.iconCircle}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
         <Ionicons name={icon} size={28} color={tokens.colors.textMuted} />
       </View>
       {title ? <Text style={styles.title}>{title}</Text> : null}

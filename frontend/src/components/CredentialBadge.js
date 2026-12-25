@@ -7,10 +7,11 @@ import { tokens } from '../theme/tokens';
  * Uses the exact documented labels: "Credentials reviewed" and "Not yet verified".
  * Credential review confirms document review only and is not a background check.
  */
-export function CredentialBadge({ status, showNote = false, style }) {
+export function CredentialBadge({ status, showNote, style }) {
   const normalized = String(status || '').trim().toLowerCase();
   const isReviewed = normalized === 'verified';
   const label = isReviewed ? 'Credentials reviewed' : 'Not yet verified';
+  const shouldShowNote = showNote !== undefined ? showNote : isReviewed;
 
   return (
     <View style={[styles.wrapper, style]}>
@@ -19,20 +20,25 @@ export function CredentialBadge({ status, showNote = false, style }) {
         accessibilityRole="text"
         accessibilityLabel={label}
       >
-        <Ionicons
-          name={isReviewed ? 'document-text-outline' : 'time-outline'}
-          size={14}
-          color={isReviewed ? tokens.colors.secondary : tokens.colors.textSecondary}
-        />
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Ionicons
+            name={isReviewed ? 'document-text-outline' : 'time-outline'}
+            size={14}
+            color={isReviewed ? tokens.colors.secondary : tokens.colors.textSecondary}
+          />
+        </View>
         <Text
           style={[styles.text, isReviewed ? styles.reviewedText : styles.unverifiedText]}
         >
           {label}
         </Text>
       </View>
-      {showNote ? (
+      {shouldShowNote ? (
         <Text style={styles.note}>
-          Document review only; not a background check or safety guarantee.
+          Reviewed by TutorLink administrators (document review only; not a background check or safety guarantee).
         </Text>
       ) : null}
     </View>
