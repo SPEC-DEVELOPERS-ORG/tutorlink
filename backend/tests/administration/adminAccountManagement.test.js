@@ -148,6 +148,10 @@ test('status changes call Auth and audit within the same transaction', async () 
   assert.equal(calls.audits[0].documents[0].reason, 'Repeated safety violations.');
   assert.equal(calls.notifications[0].eventType, 'AccountSuspended');
   assert.match(calls.notifications[0].deduplicationKey, /^account-status:.+:suspended$/);
+  assert.equal(calls.notifications[0].userId, targetUserId);
+  assert.equal(calls.notifications[0].relatedResourceId, targetUserId);
+  assert.equal(calls.notifications[0].relatedResourceType, 'user');
+  assert.equal(calls.notifications[0].deduplicationKey, `account-status:${calls.audits[0].documents[0].correlationId}:suspended`);
 });
 
 test('account reactivation records the supplied reason in the audit entry', async () => {

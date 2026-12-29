@@ -654,6 +654,43 @@ test('automatic completion is seven-day bounded, sends deduplicated outcomes, an
   assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 0, completed: 0 });
 });
 
+test('automatic completion waits for seven full days from the latest completion request', async () => {
+  let current = new Date('2026-12-01T00:00:00.000Z');
+  const state = setup({ now: () => current });
+  const request = await state.service.createRequest(parentId, submission);
+  await state.service.acceptRequest(request.id, tutorId);
+  const firstAttempt = await state.service.requestCompletion(request.id, parentId, 'parent');
+  await state.service.rejectCompletion(request.id, tutorId, 'tutor', firstAttempt.completionAttemptId);
+
+  current = new Date('2026-12-03T00:00:00.000Z');
+  const secondAttempt = await state.service.requestCompletion(request.id, tutorId, 'tutor');
+  assert.notEqual(secondAttempt.completionAttemptId, firstAttempt.completionAttemptId);
+  assert.equal(secondAttempt.completionPendingAt.getTime(), current.getTime());
+  const deliveredBeforeBatch = state.delivered.length;
+
+  current = new Date('2026-12-09T23:59:59.999Z');
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 0, completed: 0 });
+  assert.equal(MemoryRequest.documents[0].status, 'Completion Pending');
+  assert.equal(state.auditEntries.length, 0);
+  assert.equal(state.delivered.length, deliveredBeforeBatch);
+
+  current = new Date('2026-12-10T00:00:00.000Z');
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch(), { examined: 1, completed: 1 });
+  assert.equal(MemoryRequest.documents[0].status, 'Completed');
+});
+
+test('automatic completion rejects invalid batch limits before processing requests', async () => {
+  const state = setup();
+  for (const limit of [0, -1, 1.5, 101, '1', NaN]) {
+    await assert.rejects(state.service.runAutomaticCompletionBatch({ limit }), {
+      code: 'VALIDATION_FAILED', statusCode: 400,
+    });
+  }
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch({ limit: 1 }), { examined: 0, completed: 0 });
+  assert.deepEqual(await state.service.runAutomaticCompletionBatch({ limit: 100 }), { examined: 0, completed: 0 });
+  assert.equal(state.auditEntries.length, 0);
+});
+
 test('automatic completion processes an older pending attempt without an attempt ID', async () => {
   const current = new Date('2026-12-23T10:00:00.000Z');
   const state = setup({ now: () => current });

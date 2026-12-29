@@ -145,3 +145,25 @@ test('mark-all updates only the owner’s unread notifications and reports the m
     update: { $set: { isRead: true } },
   });
 });
+
+test('empty notification inbox uses default pagination and has no pages', async () => {
+  const calls = { countFilters: [] };
+  const service = createNotificationQueryService({
+    Notification: {
+      find: () => makeQuery([], calls, 'find'),
+      countDocuments(filter) {
+        calls.countFilters.push(filter);
+        return makeQuery(0, calls, 'count');
+      },
+    },
+  });
+
+  assert.deepEqual(await service.listOwnNotifications('owner'), {
+    data: [],
+    pagination: { page: 1, limit: 20, totalItems: 0, totalPages: 0 },
+    unreadCount: 0,
+  });
+  assert.equal(calls.skip, 0);
+  assert.equal(calls.limit, 20);
+  assert.deepEqual(calls.countFilters, [{ userId: 'owner' }, { userId: 'owner', isRead: false }]);
+});

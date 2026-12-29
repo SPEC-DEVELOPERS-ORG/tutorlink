@@ -131,6 +131,38 @@ test('a rejected required document makes the aggregate credential status Rejecte
   assert.equal(context.profile.credentialStatus, 'Rejected');
 });
 
+test('credential verification stays pending while another submitted document is pending', async () => {
+  const context = setup();
+  context.docs[1].status = 'Pending';
+  const result = await context.service.decideDocumentVerification({
+    tutorId: String(tutorId),
+    documentId: String(documentId),
+    actorUserId: String(adminId),
+    status: 'Verified',
+  });
+
+  assert.equal(result.documentStatus, 'Verified');
+  assert.equal(result.credentialStatus, 'Pending');
+  assert.equal(context.profile.credentialStatus, 'Pending');
+  assert.equal(context.notifications.length, 1);
+});
+
+test('invalid credential decisions do not change the document or profile', async () => {
+  const context = setup();
+  for (const status of ['Pending', 'verified', '', null]) {
+    await assert.rejects(context.service.decideDocumentVerification({
+      tutorId: String(tutorId),
+      documentId: String(documentId),
+      actorUserId: String(adminId),
+      status,
+    }), { code: 'VALIDATION_FAILED', statusCode: 400 });
+  }
+  assert.equal(context.docs[0].status, 'Pending');
+  assert.equal(context.profile.credentialStatus, 'Pending');
+  assert.equal(context.audit.length, 0);
+  assert.equal(context.notifications.length, 0);
+});
+
 test('expired unheld rejected documents are excluded from the credential aggregate', async () => {
   const context = setup();
   context.docs[1].status = 'Rejected';
