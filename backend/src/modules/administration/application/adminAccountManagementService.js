@@ -23,6 +23,7 @@ export default function createAdminAccountManagementService({
   accounts,
   AccountWarning,
   AuditLog,
+  notifications,
   withTransaction,
 }) {
   async function listUsers(filters) {
@@ -64,7 +65,7 @@ export default function createAdminAccountManagementService({
     }
 
     const correlationId = randomUUID();
-    return withTransaction(async (session) => {
+    const result = await withTransaction(async (session) => {
       const [warning] = await AccountWarning.create([{
         actorUserId,
         targetUserId: userId,
@@ -81,6 +82,15 @@ export default function createAdminAccountManagementService({
       }], { session });
       return warning.toObject();
     });
+    await notifications?.createBestEffort?.({
+      userId,
+      eventType: 'WarningIssued',
+      message: 'An administrator issued a warning to your account.',
+      relatedResourceType: 'user',
+      relatedResourceId: userId,
+      deduplicationKey: `warning:${result._id ?? result.id}:issued`,
+    });
+    return result;
   }
 
   async function changeUserStatus({ actorUserId, userId, status, reason, suspendedUntil, expectedUpdatedAt }) {
@@ -89,7 +99,8 @@ export default function createAdminAccountManagementService({
     if (!target) throw notFound();
     if (actorUserId === userId || target.role === 'administrator') throw forbidden();
 
-    return withTransaction(async (session) => {
+    const correlationId = randomUUID();
+    const updated = await withTransaction(async (session) => {
       const updated = await accounts.changeStatus({
         actorUserId,
         userId,
@@ -106,10 +117,21 @@ export default function createAdminAccountManagementService({
         targetType: 'User',
         targetId: userId,
         outcome: 'Allowed',
-        correlationId: randomUUID(),
+        correlationId,
       }], { session });
       return updated;
     });
+    if (status === 'suspended') {
+      await notifications?.createBestEffort?.({
+        userId,
+        eventType: 'AccountSuspended',
+        message: 'An administrator suspended your account.',
+        relatedResourceType: 'user',
+        relatedResourceId: userId,
+        deduplicationKey: `account-status:${correlationId}:suspended`,
+      });
+    }
+    return updated;
   }
 
   return { listUsers, getUser, getWarnings, issueWarning, changeUserStatus };

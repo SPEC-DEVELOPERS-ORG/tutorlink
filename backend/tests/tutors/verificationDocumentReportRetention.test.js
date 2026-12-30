@@ -23,6 +23,7 @@ function createService({ documents = [], review = { tutorId: userId }, cleanupJo
   let transactionCalls = 0;
   const service = createVerificationDocumentService({
     TutorProfile: {
+      findById: () => query({ userId }, observedSessions),
       findOne: (filter) => {
         assert.deepEqual(filter, { userId });
         return query({ _id: tutorId }, observedSessions);
@@ -33,6 +34,7 @@ function createService({ documents = [], review = { tutorId: userId }, cleanupJo
         assert.equal(id, reviewId);
         return query(review, observedSessions);
       },
+      distinct: () => query([], observedSessions),
     },
     VerificationDocument: {
       find: (filter) => {
@@ -41,7 +43,10 @@ function createService({ documents = [], review = { tutorId: userId }, cleanupJo
       },
       updateMany: async (...args) => {
         writes.push(args);
-        return { matchedCount: args[0]._id.$in.length, modifiedCount: args[0]._id.$in.length };
+        const count = documents.filter((document) =>
+          String(document.tutorId ?? tutorId) === String(args[0].tutorId) &&
+          document.storageState !== 'Deleted' && !document.retentionDeletionStartedAt).length;
+        return { matchedCount: count, modifiedCount: count };
       },
     },
     StorageCleanupJob: {
@@ -52,6 +57,7 @@ function createService({ documents = [], review = { tutorId: userId }, cleanupJo
         return query(cleanupJobs, observedSessions);
       },
     },
+    AuditLog: { create: async () => {} },
     withDatabaseTransaction: async (callback) => {
       transactionCalls += 1;
       return callback({ id: 'internal-session' });
@@ -76,7 +82,7 @@ test('places a report hold on a review tutor documents in the supplied session',
   });
   assert.deepEqual(context.writes, [[
     {
-      _id: { $in: [documentId] },
+      tutorId,
       storageState: { $ne: 'Deleted' },
       retentionDeletionStartedAt: { $exists: false },
     },
@@ -155,12 +161,12 @@ test('recovery fences remaining documents and returns safe cleanup outcomes for 
       documentId: crossedId,
       storageState: 'CleanupPending',
       cleanupJobStatus: 'NeedsReview',
-      cleanupOutcome: 'RequiresReconciliation',
+      cleanupOutcome: 'StorageDeletedMetadataPending',
     }],
   });
   assert.deepEqual(context.writes, [[
     {
-      _id: { $in: [availableId] },
+      tutorId,
       storageState: { $ne: 'Deleted' },
       retentionDeletionStartedAt: { $exists: false },
     },

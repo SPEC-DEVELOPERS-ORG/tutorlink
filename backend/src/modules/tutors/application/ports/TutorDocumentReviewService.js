@@ -18,7 +18,7 @@ export function assertTutorDocumentReviewService(service) {
  *
  * getTutorDocuments(tutorId, { session }) -> [{ id, documentType, status, ...safeLifecycleFields }]
  * validatePendingDocumentChanges(tutorId, changes, { session }) -> void
- * markDocumentsSubmitted(tutorId, documentIds, { submittedAt, session }) -> void
+ * markDocumentsSubmitted(tutorId, documentIds, { submittedAt, revisionId, session }) -> void
  * scheduleRetentionAfterRevisionRejection(tutorId, documentIds, { decidedAt, session }) -> void
  * applyApprovedDocumentChanges(tutorId, changes, { session }) -> void
  *

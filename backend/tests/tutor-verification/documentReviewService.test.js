@@ -271,11 +271,13 @@ test('markDocumentsSubmitted records use in the same transaction and preserves t
   await context.service.markDocumentsSubmitted(
     tutorId,
     [oldDocumentId, replacementDocumentId],
-    { submittedAt, session },
+    { submittedAt, revisionId: '65a000000000000000000012', session },
   );
 
   assert.equal(context.documents.find((entry) => entry._id === oldDocumentId).retentionSubmittedAt, submittedAt);
   assert.equal(context.documents.find((entry) => entry._id === replacementDocumentId).retentionSubmittedAt, priorSubmission);
+  assert.equal(context.documents.find((entry) => entry._id === oldDocumentId).submittedRevisionId, '65a000000000000000000012');
+  assert.equal(context.documents.find((entry) => entry._id === replacementDocumentId).submittedRevisionId, '65a000000000000000000012');
   assert.equal(context.sessions.at(-1), session);
 });
 

@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { credentialFields, editableFields, fail, materialFields, profileSnapshot, validateForSubmission, validateProfileInput } from './profileRules.js';
 
-export default function createTutorProfileService({ profiles, users, auditLog, documents, withTransaction = async (work) => work(undefined), clock = () => new Date() }) {
+export default function createTutorProfileService({ profiles, users, auditLog, documents, notifications, withTransaction = async (work) => work(undefined), clock = () => new Date() }) {
+  const notificationByDecision = {
+    approve: { eventType: 'TutorProfileApproved', message: 'Your tutor profile review was approved.' },
+    reject: { eventType: 'TutorProfileRejected', message: 'Your tutor profile review was rejected.' },
+    requestChanges: { eventType: 'TutorProfileChangesRequested', message: 'Changes were requested for your tutor profile.' },
+  };
+
   async function own(userId, options) {
     const profile = await profiles.findByUserId(userId, options);
     if (!profile) fail('RESOURCE_NOT_FOUND', 'Tutor profile was not found.', 404);
@@ -11,6 +17,31 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     const event = { eventType, actorUserId, timestamp: clock(), ...(reason ? { reason } : {}), ...(snapshot ? { snapshot } : {}) };
     revision.revisionEvents.push(event);
     return revision.revisionEvents.at(-1);
+  }
+  async function dispatchDecisionNotification(revision, event) {
+    if (!event?.notificationEvent || event.notificationDeliveredAt || typeof notifications?.create !== 'function') return;
+    try {
+      await notifications.create(event.notificationEvent);
+      const deliveredAt = clock();
+      if (typeof profiles.markRevisionNotificationDelivered === 'function') {
+        await profiles.markRevisionNotificationDelivered(revision._id, event._id, deliveredAt);
+      } else {
+        event.notificationDeliveredAt = deliveredAt;
+        await profiles.saveRevision(revision);
+      }
+    } catch {
+      // The event remains on the revision and can be retried with the same decision.
+    }
+  }
+  async function replayPriorDecision(profileId, decision, expectedSubmissionEventId) {
+    const eventType = decision === 'approve' ? 'APPROVED' : decision === 'reject' ? 'REJECTED' : 'CORRECTION_REQUESTED';
+    if (typeof profiles.findDecisionForSubmission !== 'function') return null;
+    const revision = await profiles.findDecisionForSubmission(profileId, expectedSubmissionEventId, eventType);
+    const event = revision?.revisionEvents?.find((item) =>
+      item.eventType === eventType && String(item.submissionEventId) === String(expectedSubmissionEventId));
+    if (!revision || !event) return null;
+    await dispatchDecisionNotification(revision, event);
+    return { profile: await profiles.findById(profileId), revision };
   }
   function withoutRevisionFields(input) {
     const profile = {};
@@ -101,13 +132,14 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     if (!['Draft', 'CorrectionRequested'].includes(revision.status)) fail('INVALID_PROFILE_STATE', 'This revision cannot be submitted in its current state.', 409);
     const documentState = await validateDocuments(profile, revision.documentChanges, session);
     validateForSubmission(revision.proposedProfile, hasDocumentsAfterChanges(documentState));
+    const requiresCredentialReview = revision.revisionType === 'InitialSubmission' || changesCredentials(revision);
     const eventType = revision.revisionEvents.some((event) => event.eventType === 'SUBMITTED' || event.eventType === 'RESUBMITTED') ? 'RESUBMITTED' : 'SUBMITTED';
     revision.status = 'Submitted';
     revision.submittedAt = clock();
     await documents.markDocumentsSubmitted(
       profile._id,
       documentIdsAfterChanges(documentState),
-      { submittedAt: revision.submittedAt, session },
+      { submittedAt: revision.submittedAt, revisionId: requiresCredentialReview ? revision._id : profile.credentialRevisionId, session },
     );
     revision.reviewerUserId = undefined;
     revision.reviewedAt = undefined;
@@ -116,14 +148,19 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
     await profiles.saveRevision(revision, { session });
     profile.currentRevisionId = revision._id;
     if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Submitted';
-    if (revision.revisionType === 'InitialSubmission' || changesCredentials(revision)) profile.credentialStatus = 'Pending';
+    if (requiresCredentialReview) {
+      profile.credentialStatus = 'Pending';
+      profile.credentialRevisionId = revision._id;
+    }
     await profiles.save(profile, { session });
     return { revision, event };
   }
   async function finalizeRevision(actorUserId, profileId, decision, reason, expectedSubmissionEventId) {
     if (!['approve', 'reject', 'requestChanges'].includes(decision)) fail('VALIDATION_FAILED', 'Decision must be approve, reject, or requestChanges.');
     if (!expectedSubmissionEventId) fail('SUBMISSION_EVENT_REQUIRED', 'Reload the pending revision and include its latest submissionEventId.', 400);
-    return withTransaction(async (session) => {
+    const priorDecision = await replayPriorDecision(profileId, decision, expectedSubmissionEventId);
+    if (priorDecision) return priorDecision;
+    const result = await withTransaction(async (session) => {
       const profile = await profiles.findById(profileId, { session });
       if (!profile) fail('RESOURCE_NOT_FOUND', 'Tutor profile was not found.', 404);
       const revision = await currentRevision(profile, { session });
@@ -134,6 +171,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
       }
       const user = await users.findById(profile.userId, { session });
       if (!user) fail('RESOURCE_NOT_FOUND', 'Tutor account was not found.', 404);
+      const decidedAt = clock();
       if (decision === 'approve') {
         const documentState = await validateDocuments(profile, revision.documentChanges, session);
         validateForSubmission(revision.proposedProfile, hasDocumentsAfterChanges(documentState));
@@ -158,7 +196,7 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         await documents.scheduleRetentionAfterRevisionRejection(
           profile._id,
           rejectedUploadIds,
-          { decidedAt: clock(), session },
+          { decidedAt, session },
         );
         revision.status = 'Rejected';
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'Rejected';
@@ -167,10 +205,18 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         if (revision.revisionType === 'InitialSubmission') profile.approvalStatus = 'ChangesRequested';
       }
       revision.reviewerUserId = actorUserId;
-      revision.reviewedAt = clock();
+      revision.reviewedAt = decidedAt;
       revision.decisionReason = reason;
       const eventType = decision === 'approve' ? 'APPROVED' : decision === 'reject' ? 'REJECTED' : 'CORRECTION_REQUESTED';
       const event = await addEvent(revision, eventType, actorUserId, { reason });
+      event.submissionEventId = latestSubmission._id;
+      event.notificationEvent = {
+        userId: profile.userId,
+        ...notificationByDecision[decision],
+        relatedResourceType: 'tutorProfile',
+        relatedResourceId: profile._id,
+        deduplicationKey: `profile-revision:${revision._id}:${event._id}`,
+      };
       if (decision !== 'requestChanges') profile.currentRevisionId = undefined;
       await profiles.saveRevision(revision, { session });
       await profiles.save(profile, { session });
@@ -185,8 +231,11 @@ export default function createTutorProfileService({ profiles, users, auditLog, d
         outcome: 'Success',
         correlationId: randomUUID(),
       }], { session });
-      return { profile, revision };
+      return { profile, revision, decisionEventId: event._id };
     });
+    const decisionEvent = result.revision.revisionEvents.find((event) => String(event._id) === String(result.decisionEventId));
+    await dispatchDecisionNotification(result.revision, decisionEvent);
+    return { profile: result.profile, revision: result.revision };
   }
 
   return {

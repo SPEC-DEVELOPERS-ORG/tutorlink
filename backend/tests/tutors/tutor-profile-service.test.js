@@ -9,13 +9,15 @@ const valid = {
   rates: { amount: 100, pricingUnit: 'hour', currency: 'ETB' },
 };
 
-function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
+function setup({ existingProfile = null, documents = [{ id: 'doc-1' }], failNotification = false } = {}) {
   const userId = 'user-1';
   let profile = existingProfile;
   let currentDocuments = documents;
   const revisions = new Map();
   let revisionSequence = 0;
   const audit = [];
+  const notifications = [];
+  let shouldFailNotification = failNotification;
   const appliedDocuments = [];
   const submittedDocumentMarks = [];
   const rejectedDocumentRetentionSchedules = [];
@@ -23,6 +25,14 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     findByUserId: async () => profile,
     findById: async () => profile,
     findCurrentRevision: async (owner) => revisions.get(String(owner.currentRevisionId)) ?? null,
+    findDecisionForSubmission: async (tutorId, submissionEventId, eventType) => [...revisions.values()].find((revision) =>
+      String(revision.tutorId) === String(tutorId) && revision.revisionEvents.some((event) =>
+        event.eventType === eventType && String(event.submissionEventId) === String(submissionEventId))) ?? null,
+    markRevisionNotificationDelivered: async (revisionId, decisionEventId, deliveredAt) => {
+      const revision = revisions.get(String(revisionId));
+      const event = revision?.revisionEvents.find((item) => String(item._id) === String(decisionEventId));
+      if (event) event.notificationDeliveredAt = deliveredAt;
+    },
     nextRevisionNumber: async (tutorId) => [...revisions.values()].filter((revision) => revision.tutorId === tutorId).length + 1,
     create: async (value) => { profile = { ...value, _id: 'tutor-1', save: async () => {} }; return profile; },
     save: async (value) => { profile = value; return value; },
@@ -44,6 +54,12 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     profiles,
     users: { findById: async () => user, save: async () => {} },
     auditLog: { create: async (records) => { audit.push(...records); } },
+    notifications: {
+      create: async (notification) => {
+        if (shouldFailNotification) throw new Error('notification unavailable');
+        notifications.push(notification);
+      },
+    },
     documents: {
       getTutorDocuments: async () => currentDocuments,
       validatePendingDocumentChanges: async () => {},
@@ -62,12 +78,14 @@ function setup({ existingProfile = null, documents = [{ id: 'doc-1' }] } = {}) {
     profiles,
     revisions,
     audit,
+    notifications,
     appliedDocuments,
     submittedDocumentMarks,
     rejectedDocumentRetentionSchedules,
     userId,
     user,
     setDocuments(value) { currentDocuments = value; },
+    setNotificationFailure(value) { shouldFailNotification = value; },
     get profile() { return profile; },
   };
 }
@@ -117,7 +135,7 @@ test('initial submission creates a revision and approval publishes without verif
   assert.deepEqual(context.submittedDocumentMarks[0], {
     tutorId: 'tutor-1',
     documentIds: ['doc-1'],
-    options: { submittedAt: result.revision.submittedAt, session: { id: 'session-1' } },
+    options: { submittedAt: result.revision.submittedAt, revisionId: result.revision._id, session: { id: 'session-1' } },
   });
   const decision = await decide(context, 'approve', undefined, result.revision);
   assert.equal(decision.profile.approvalStatus, 'Approved');
@@ -125,6 +143,56 @@ test('initial submission creates a revision and approval publishes without verif
   assert.equal(decision.profile.publishedProfile.fullName, 'Aster Tutor');
   assert.equal(decision.revision.status, 'Approved');
   assert.equal(context.audit.length, 2);
+  assert.equal(context.notifications.length, 1);
+  assert.equal(context.notifications[0].userId, context.userId);
+  assert.equal(context.notifications[0].eventType, 'TutorProfileApproved');
+  assert.match(context.notifications[0].deduplicationKey, /^profile-revision:revision-1:event-/);
+});
+
+test('non-credential submissions preserve the active credential evidence binding', async () => {
+  const context = setup({ existingProfile: {
+    ...valid,
+    _id: 'tutor-1',
+    userId: 'user-1',
+    approvalStatus: 'Approved',
+    credentialStatus: 'Verified',
+    credentialRevisionId: 'credential-revision-1',
+    publishedProfile: { ...valid, fullName: 'Aster Tutor' },
+    save: async () => {},
+  } });
+
+  await context.service.update(context.userId, { fullName: 'Aster Newname' });
+  const submitted = await context.service.submit(context.userId);
+
+  assert.equal(context.profile.credentialRevisionId, 'credential-revision-1');
+  assert.equal(context.profile.credentialStatus, 'Verified');
+  assert.equal(context.submittedDocumentMarks.at(-1).options.revisionId, 'credential-revision-1');
+  assert.equal(submitted.revision.status, 'Submitted');
+});
+
+test('failed profile decision notification can replay after the Submitted guard closes', async () => {
+  const context = setup({ failNotification: true });
+  await context.service.create(context.userId, valid);
+  const submission = await context.service.submit(context.userId);
+  const submissionEventId = latestSubmissionId(submission.revision);
+
+  const firstResult = await context.service.decide(
+    'admin-1', 'tutor-1', 'approve', undefined, submissionEventId,
+  );
+  const decisionEvent = firstResult.revision.revisionEvents.at(-1);
+  assert.equal(decisionEvent.eventType, 'APPROVED');
+  assert.equal(decisionEvent.notificationDeliveredAt, undefined);
+  assert.equal(context.notifications.length, 0);
+
+  context.setNotificationFailure(false);
+  const retryResult = await context.service.decide(
+    'admin-1', 'tutor-1', 'approve', undefined, submissionEventId,
+  );
+
+  assert.equal(retryResult.revision.status, 'Approved');
+  assert.equal(context.notifications.length, 1);
+  assert.equal(context.notifications[0].deduplicationKey, decisionEvent.notificationEvent.deduplicationKey);
+  assert.ok(decisionEvent.notificationDeliveredAt instanceof Date);
 });
 
 test('minor edits publish immediately; material edits use a ProfileRevision', async () => {
@@ -185,6 +253,7 @@ test('correction and resubmission reuse the revision and preserve submitted snap
   await context.service.create(context.userId, valid);
   const submitted = await context.service.submit(context.userId);
   await decide(context, 'requestChanges', 'Please correct the institution.', submitted.revision);
+  assert.equal(context.notifications[0].eventType, 'TutorProfileChangesRequested');
   const edited = await context.service.update(context.userId, { institution: 'Corrected University' });
   assert.equal(edited._id, submitted.revision._id);
   const resubmitted = await context.service.submit(context.userId);

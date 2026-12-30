@@ -24,6 +24,7 @@ export default function createAdministrationModule({
   statistics,
   documentService,
   reportOutcomeNotifications,
+  notifications,
   reportSubmissionRateLimiter,
   withTransaction,
   models = {},
@@ -52,6 +53,7 @@ export default function createAdministrationModule({
     accounts,
     AccountWarning: models.AccountWarning ?? AccountWarning,
     AuditLog: models.AuditLog ?? AuditLog,
+    notifications,
     withTransaction,
   });
   const controller = createAdminAccountController({ service });

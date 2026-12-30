@@ -38,16 +38,19 @@ const parentProfileModule = createParentProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
 });
+const notificationModule = createNotificationModule();
 const tutorVerificationModule = createTutorVerificationModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
   config,
   withDatabaseTransaction,
+  notifications: notificationModule.requestNotifications,
 });
 const tutorProfileModule = createTutorProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
   documentService: tutorVerificationModule.service,
+  notifications: notificationModule.requestNotifications,
 });
 const reviewModule = createReviewModule({
   authenticate: authModule.authenticate,
@@ -55,13 +58,17 @@ const reviewModule = createReviewModule({
   updateTutorRatingSummary: tutorProfileModule.updateRatingSummary,
   transactionRunner: withDatabaseTransaction,
 });
-const notificationModule = createNotificationModule();
+const notificationRoutes = notificationModule.createRoutes({
+  authenticate: authModule.authenticate,
+});
 const tutoringRequestModule = createTutoringRequestModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
   getTutorEligibility: tutorProfileModule.getRequestEligibility,
   getRequestContactDetails: authModule.getRequestContactDetails,
   requestNotifications: notificationModule.requestNotifications,
+  completionSchedulerSecret: config.scheduler.completionSecret,
+  withDatabaseTransaction,
 });
 const administrationModule = createAdministrationModule({
   authenticate: authModule.authenticate,
@@ -75,6 +82,7 @@ const administrationModule = createAdministrationModule({
     countRequests: tutoringRequestModule.countRequests,
   },
   documentService: tutorVerificationModule.service,
+  notifications: notificationModule.requestNotifications,
   reportOutcomeNotifications: notificationModule.requestNotifications,
   reportSubmissionRateLimiter: authModule.reportSubmissionRateLimiter,
   withTransaction: withDatabaseTransaction,
@@ -93,7 +101,9 @@ const app = createApp({
   tutoringRequestRoutes: tutoringRequestModule.routes,
   reviewRoutes: reviewModule.submit,
   tutorReviewRoutes: reviewModule.tutor,
+  notificationRoutes,
   scheduledCleanupRoutes: tutorVerificationModule.scheduledCleanupRoutes,
+  scheduledCompletionRoutes: tutoringRequestModule.scheduledCompletionRoutes,
   adminDashboardOrigin: config.cors.adminDashboardOrigin,
   trustProxyHops: config.trustProxyHops,
 });
