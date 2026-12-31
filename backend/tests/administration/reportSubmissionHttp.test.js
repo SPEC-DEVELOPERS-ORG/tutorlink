@@ -15,7 +15,15 @@ const userTargetId = '507f1f77bcf86cd799439012';
 const reviewId = '507f1f77bcf86cd799439014';
 
 function createTestServer({ limit = 5, reviewTargetError } = {}) {
-  const calls = { reports: [], audits: [], holds: [], reviewTargets: [], accounts: [], sessions: [] };
+  const calls = {
+    reports: [],
+    audits: [],
+    holds: [],
+    reviewTargets: [],
+    accounts: [],
+    sessions: [],
+    retentionFenceWrites: [],
+  };
   const authenticate = () => (request, _response, next) => {
     const userId = request.get('x-test-user');
     const role = request.get('x-test-role');
@@ -45,6 +53,12 @@ function createTestServer({ limit = 5, reviewTargetError } = {}) {
   };
   const AuditLog = {
     async create([entry], { session }) { calls.audits.push({ entry, session }); },
+  };
+  const ServiceAddressRetentionFence = {
+    updateOne(filter, update, options) {
+      calls.retentionFenceWrites.push({ filter, update, options });
+      return { exec: async () => ({ matchedCount: 1, modifiedCount: 1 }) };
+    },
   };
   const administration = createAdministrationModule({
     authenticate,
@@ -80,7 +94,12 @@ function createTestServer({ limit = 5, reviewTargetError } = {}) {
       keyGenerator: (request) => `reporter:${request.auth.userId}`,
     }),
     withTransaction,
-    models: { Report, AuditLog, AccountWarning: {} },
+    models: {
+      Report,
+      AuditLog,
+      AccountWarning: {},
+      ServiceAddressRetentionFence,
+    },
   });
   const app = createApp({
     isDatabaseConnected: () => true,
@@ -148,6 +167,7 @@ test('POST /api/v1/reports authenticates parent/tutor, derives reporter, holds a
     assert.equal(context.calls.reports[0].input.reporterUserId, parentId);
     assert.equal(context.calls.reports[0].session, context.calls.audits[0].session);
     assert.equal(context.calls.reports[0].session, context.calls.holds[0].session);
+    assert.equal(context.calls.reports[0].session, context.calls.retentionFenceWrites[0].options.session);
   } finally {
     await context.close();
   }
