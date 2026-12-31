@@ -13,7 +13,7 @@ import createTutorProfileApiController from './presentation/tutorProfileControll
 import createTutorProfileApiRoutes from './presentation/tutorProfileRoutes.js';
 import createTutorSearchService from './application/tutorSearchService.js';
 
-export default function createTutorModule({ authenticate, authorizeRoles, documentService, transactionRunner = withDatabaseTransaction, models = {} }) {
+export default function createTutorModule({ authenticate, authorizeRoles, documentService, notifications, transactionRunner = withDatabaseTransaction, models = {} }) {
   assertTutorDocumentReviewService(documentService);
   const TutorProfileModel = models.TutorProfile ?? TutorProfile;
   const UserModel = models.User ?? User;
@@ -28,6 +28,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
     },
     auditLog: AuditLogModel,
     documents: documentService,
+    notifications,
     withTransaction: transactionRunner,
   });
   const controller = createTutorRevisionController({ service });

@@ -2,6 +2,7 @@ import VerificationDocumentError from '../domain/VerificationDocumentError.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { DOCUMENT_MAX_UPLOAD_BYTES, validateDocumentUpload } from '../presentation/documentUploadValidation.js';
+import { documentTypesByCategory } from '../domain/documentTypes.js';
 
 function notFound() {
   return new VerificationDocumentError({
@@ -168,9 +169,38 @@ export default function createVerificationDocumentService({
   storage,
   maxUploadBytes,
   withDatabaseTransaction,
+  notifications,
 }) {
   const isConfigured = () =>
     storage?.isConfigured === true && maxUploadBytes === DOCUMENT_MAX_UPLOAD_BYTES;
+
+  async function dispatchPendingCredentialNotifications(tutorId) {
+    if (typeof notifications?.create !== 'function') return;
+    try {
+      const documents = await VerificationDocument.find({
+        tutorId,
+        notificationEvents: { $elemMatch: { deliveredAt: null } },
+      }).select('_id +notificationEvents').lean().exec();
+      for (const document of documents) {
+        for (const event of (document.notificationEvents ?? []).filter((item) => !item.deliveredAt)) {
+          try {
+            await notifications.create(event);
+            await VerificationDocument.updateOne(
+              {
+                _id: document._id,
+                notificationEvents: { $elemMatch: { deduplicationKey: event.deduplicationKey, deliveredAt: null } },
+              },
+              { $set: { 'notificationEvents.$.deliveredAt': new Date() } },
+            );
+          } catch {
+            // Keep the durable event pending so a later administrator request can retry it.
+          }
+        }
+      }
+    } catch {
+      // Notification replay is best-effort and must not block a credential decision.
+    }
+  }
 
   async function getTutor(userId) {
     const tutor = await TutorProfile.findOne({ userId })
@@ -233,6 +263,155 @@ export default function createVerificationDocumentService({
       }));
   }
 
+  async function decideDocumentVerification({ tutorId, documentId, actorUserId, status, credentialRevisionId }) {
+    validateTutorId(tutorId);
+    await dispatchPendingCredentialNotifications(tutorId);
+    const normalizedDocumentId = canonicalDocumentId(documentId, 'documentId');
+    if (!mongoose.isValidObjectId(actorUserId)) fail('VALIDATION_FAILED', 'A valid administrator ID is required.');
+    if (!['Verified', 'Rejected', 'ChangesRequested'].includes(status)) {
+      fail('VALIDATION_FAILED', 'status must be Verified, Rejected, or ChangesRequested.');
+    }
+    if (typeof withDatabaseTransaction !== 'function') {
+      throw new TypeError('Credential decisions require a database transaction runner.');
+    }
+
+    const correlationId = randomUUID();
+    const decision = await withDatabaseTransaction(async (session) => {
+      const tutor = await inSession(
+        TutorProfile.findById(tutorId).select('_id userId category credentialStatus credentialRevisionId __v'),
+        session,
+      ).lean().exec();
+      if (!tutor) fail('PROFILE_NOT_FOUND', 'Tutor profile not found.', 404);
+      if (tutor.credentialRevisionId && credentialRevisionId !== String(tutor.credentialRevisionId)) {
+        fail('STALE_CREDENTIAL_REVISION', 'The credential submission changed. Reload the tutor review before deciding.', 409);
+      }
+      const requiredTypes = documentTypesByCategory[tutor.category];
+      if (!requiredTypes) fail('DOCUMENT_NOT_ELIGIBLE', 'The tutor category has no credential review rules.', 409);
+
+      const document = await inSession(
+        VerificationDocument.findOne({
+          _id: normalizedDocumentId,
+          tutorId: tutor._id,
+          storageState: 'Available',
+          ...(tutor.credentialRevisionId ? { submittedRevisionId: tutor.credentialRevisionId } : {}),
+        })
+          .select('_id documentType status retentionSubmittedAt submittedRevisionId retentionDueAt uploadedAt decidedAt +notificationEvents'),
+        session,
+      ).lean().exec();
+      if (!document || !document.retentionSubmittedAt) throw notFound();
+      if (!requiredTypes.includes(document.documentType)) {
+        fail('DOCUMENT_NOT_ELIGIBLE', 'This document does not match the tutor category.', 409);
+      }
+      const decidedAt = new Date();
+      const changed = document.status !== status;
+      const priorDeadline = documentRetentionDeadline(document);
+      const expired = Boolean(priorDeadline && priorDeadline <= decidedAt);
+      const held = expired && await hasActiveRetentionHold(tutor._id, { session });
+      if (expired && !held) {
+        fail('DOCUMENT_NOT_ELIGIBLE', 'An expired document cannot be reviewed without an active retention hold.', 409);
+      }
+      const proposedRetentionDueAt = !changed || expired ? priorDeadline : retentionDeadline(decidedAt);
+      const submittedRevisionFilter = tutor.credentialRevisionId
+        ? { submittedRevisionId: tutor.credentialRevisionId }
+        : { retentionSubmittedAt: { $exists: true } };
+      const reviewedDocuments = await inSession(
+        VerificationDocument.find({
+          tutorId: tutor._id,
+          storageState: 'Available',
+          ...submittedRevisionFilter,
+          documentType: { $in: requiredTypes },
+        }).select('_id documentType status retentionDueAt retentionSubmittedAt submittedRevisionId uploadedAt decidedAt'),
+        session,
+      ).lean().exec();
+      const aggregateDocuments = reviewedDocuments.map((item) => String(item._id) === String(document._id)
+        ? { ...item, status, retentionDueAt: proposedRetentionDueAt }
+        : item);
+      const aggregateAt = new Date();
+      const hasExpiredDocuments = aggregateDocuments.some((item) => isExpiredForProfileReview(item, aggregateAt));
+      const retentionHoldActive = hasExpiredDocuments && await hasActiveRetentionHold(tutor._id, { session });
+      const statuses = aggregateDocuments
+        .filter((item) => !isExpiredForProfileReview(item, aggregateAt) || retentionHoldActive)
+        .map((item) => item.status);
+      const credentialStatus = statuses.some((value) => value === 'Rejected')
+        ? 'Rejected'
+        : statuses.some((value) => value === 'ChangesRequested')
+          ? 'ChangesRequested'
+          : statuses.length > 0 && statuses.every((value) => value === 'Verified')
+            ? 'Verified'
+            : 'Pending';
+      const credentialStatusChanged = tutor.credentialStatus !== credentialStatus;
+
+      const shouldNotify = changed || credentialStatusChanged;
+      const notificationEvent = shouldNotify ? {
+        eventType: 'CredentialVerificationResult',
+        userId: tutor.userId,
+        message: 'Your credential verification has been updated.',
+        relatedResourceType: 'tutorProfile',
+        relatedResourceId: tutor._id,
+        deduplicationKey: `credential-review:${normalizedDocumentId}:${correlationId}`,
+        createdAt: decidedAt,
+      } : null;
+      if (changed || notificationEvent) {
+        const documentUpdate = {
+          ...(changed ? { $set: {
+            status,
+            reviewedBy: actorUserId,
+            decidedAt,
+            retentionDueAt: proposedRetentionDueAt,
+          } } : {}),
+          ...(notificationEvent ? { $push: { notificationEvents: notificationEvent } } : {}),
+        };
+        const update = await VerificationDocument.updateOne(
+          { _id: document._id, tutorId: tutor._id, storageState: 'Available', status: document.status },
+          documentUpdate,
+          { session },
+        );
+        if ((update.matchedCount ?? update.modifiedCount ?? 0) !== 1) {
+          fail('DOCUMENT_REVIEW_CONFLICT', 'The document changed while it was being reviewed.', 409);
+        }
+      }
+
+      const profileUpdate = await TutorProfile.updateOne(
+        {
+          _id: tutor._id,
+          credentialStatus: tutor.credentialStatus,
+          credentialRevisionId: tutor.credentialRevisionId ?? null,
+          __v: tutor.__v ?? null,
+        },
+        { $set: { credentialStatus }, $inc: { __v: 1 } },
+        { session },
+      );
+      if ((profileUpdate.matchedCount ?? profileUpdate.modifiedCount ?? 0) !== 1) {
+        fail('CREDENTIAL_STATUS_CONFLICT', 'The tutor credential status changed during review.', 409);
+      }
+      if (changed || credentialStatusChanged) {
+        if (!AuditLog) throw new TypeError('An audit log is required for credential decisions.');
+        await AuditLog.create([{
+          actorUserId,
+          tutorId: tutor._id,
+          action: changed
+            ? `CREDENTIAL_DOCUMENT_REVIEW:${status.toUpperCase()}`
+            : `CREDENTIAL_STATUS_RESTORED:${credentialStatus.toUpperCase()}`,
+          targetType: changed ? 'VerificationDocument' : 'TutorProfile',
+          targetId: changed ? document._id : tutor._id,
+          outcome: 'Allowed',
+          correlationId,
+        }], { session });
+      }
+      return {
+        changed,
+        credentialStatusChanged,
+        documentId: String(document._id),
+        documentStatus: status,
+        credentialStatus,
+      };
+    });
+
+    await dispatchPendingCredentialNotifications(tutorId);
+    const { userId, changed, credentialStatusChanged, ...result } = decision;
+    return result;
+  }
+
   async function validatePendingDocumentChanges(tutorId, changes, { session } = {}) {
     validateTutorId(tutorId);
     const normalizedChanges = normalizeDocumentChanges(changes);
@@ -274,12 +453,13 @@ export default function createVerificationDocumentService({
     }
   }
 
-  async function markDocumentsSubmitted(tutorId, documentIds, { submittedAt, session } = {}) {
+  async function markDocumentsSubmitted(tutorId, documentIds, { submittedAt, revisionId, session } = {}) {
     validateTutorId(tutorId);
     if (!session) fail('TRANSACTION_REQUIRED', 'Submitting document use requires a MongoDB transaction.', 500);
     if (!Array.isArray(documentIds) || !documentIds.length || !(submittedAt instanceof Date) || Number.isNaN(submittedAt.getTime())) {
       fail('VALIDATION_FAILED', 'Submitted documents and a valid submission date are required.');
     }
+    if (revisionId != null && !mongoose.isValidObjectId(revisionId)) fail('VALIDATION_FAILED', 'A valid submitted revision ID is required.');
     const ids = [...new Set(documentIds.map((id, index) => canonicalDocumentId(id, `documentIds[${index}]`)))];
     const documents = await VerificationDocument.find({
       _id: { $in: ids },
@@ -292,6 +472,13 @@ export default function createVerificationDocumentService({
       .exec();
     if (documents.length !== ids.length) {
       fail('DOCUMENT_NOT_AVAILABLE', 'One or more submitted documents are unavailable.', 404);
+    }
+    if (revisionId) {
+      await VerificationDocument.updateMany(
+        { _id: { $in: ids }, tutorId, storageState: 'Available' },
+        { $set: { submittedRevisionId: revisionId } },
+        { session },
+      );
     }
     const unmarkedIds = documents
       .filter((document) => !document.retentionSubmittedAt)
@@ -1158,6 +1345,7 @@ export default function createVerificationDocumentService({
     isConfigured,
     listOwnDocuments,
     uploadOwnDocument,
+    decideDocumentVerification,
     getTutorDocuments,
     validatePendingDocumentChanges,
     markDocumentsSubmitted,

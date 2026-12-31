@@ -2,6 +2,17 @@ import mongoose from 'mongoose';
 import { documentTypes } from '../../domain/documentTypes.js';
 import { configureSerialization } from '../../../../shared/infrastructure/database/serialization.js';
 
+const credentialNotificationEventSchema = new mongoose.Schema({
+  eventType: { type: String, required: true, enum: ['CredentialVerificationResult'] },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  message: { type: String, required: true },
+  relatedResourceType: { type: String, required: true },
+  relatedResourceId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  deduplicationKey: { type: String, required: true },
+  createdAt: { type: Date, required: true, default: Date.now },
+  deliveredAt: Date,
+}, { _id: false });
+
 const verificationDocumentSchema = new mongoose.Schema(
   {
     tutorId: {
@@ -22,6 +33,8 @@ const verificationDocumentSchema = new mongoose.Schema(
     },
     uploadedAt: Date,
     retentionSubmittedAt: Date,
+    submittedRevisionId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProfileRevision' },
+    notificationEvents: { type: [credentialNotificationEventSchema], default: [], select: false },
     retentionDueAt: Date,
     retentionDeletionStartedAt: { type: Date, select: false },
     retentionHoldRevision: { type: Number, default: 0, select: false },
@@ -49,7 +62,7 @@ verificationDocumentSchema.index(
 );
 
 configureSerialization(verificationDocumentSchema, {
-  omitFields: ['storageKey'],
+  omitFields: ['storageKey', 'notificationEvents'],
 });
 
 const VerificationDocument = mongoose.models.VerificationDocument ??

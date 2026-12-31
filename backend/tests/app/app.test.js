@@ -7,6 +7,7 @@ import createParentProfileModule from "../../src/modules/parents/index.js";
 import createTutorProfileModule from "../../src/modules/tutors/index.js";
 import createAdminVerificationDocumentRoutes from "../../src/modules/tutor-verification/presentation/adminVerificationDocumentRoutes.js";
 import createAdminAccountRoutes from "../../src/modules/administration/presentation/adminAccountRoutes.js";
+import createNotificationModule from "../../src/modules/notifications/index.js";
 
 let server;
 let baseUrl;
@@ -40,6 +41,19 @@ const tutorProfileModule = createTutorProfileModule({
   authenticate: authModule.authenticate,
   authorizeRoles: authModule.authorizeRoles,
 });
+const notificationModule = createNotificationModule({
+  models: {
+    Notification: {
+      updateMany: () => ({ exec: async () => ({ modifiedCount: 2 }) }),
+    },
+  },
+});
+const notificationRoutes = notificationModule.createRoutes({
+  authenticate: () => (request, response, next) => {
+    request.auth = { userId: "notification-test-user" };
+    return next();
+  },
+});
 
 const app = createApp({
   isDatabaseConnected: () => databaseConnected,
@@ -47,6 +61,7 @@ const app = createApp({
   authModule,
   parentProfileRoutes: parentProfileModule.routes,
   tutorProfileRoutes: tutorProfileModule.routes,
+  notificationRoutes,
   adminDashboardOrigin,
   trustProxyHops: 1,
 });
@@ -95,6 +110,16 @@ test("GET /health returns 200 and success status", async () => {
   assert.equal(body.status, "success");
   assert.equal(body.message, "TutorLink backend is running");
   assert.equal(app.get("trust proxy"), 1);
+});
+
+test("notification routes are mounted under /api/v1/notifications", async () => {
+  const response = await fetch(`${baseUrl}/api/v1/notifications/read-all`, {
+    method: "PATCH",
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, { success: true, data: { updatedCount: 2 } });
 });
 
 test("GET /ready returns 200 when database is connected", async () => {
@@ -154,7 +179,10 @@ test("document router audits a non-administrator denial before the broad tutor a
   });
   const AuditLog = { create: async (entry) => { auditEntries.push(entry); } };
   const tutorVerificationAdminRoutes = createAdminVerificationDocumentRoutes({
-    controller: { streamTutorDocument: (_request, response) => response.sendStatus(200) },
+    controller: {
+      streamTutorDocument: (_request, response) => response.sendStatus(200),
+      decideTutorDocument: (_request, response) => response.sendStatus(200),
+    },
     authenticate,
     authorizeRoles: (role) => (request, response, next) => {
       if (request.auth?.role !== role) return response.sendStatus(403);

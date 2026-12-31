@@ -22,6 +22,7 @@ const requestNotificationEventTypes = [
   'ArrangementCancelled',
   'CompletionConfirmationRequested',
   'CompletionRejected',
+  'CompletionConfirmed',
   'CompletionConfirmedAutomatically',
   'ReviewAvailable',
 ];
@@ -46,6 +47,7 @@ const notificationEventSchema = new mongoose.Schema(
     eventType: { type: String, required: true, enum: requestNotificationEventTypes },
     recipientUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     deduplicationKey: { type: String, required: true },
+    completionAttemptId: String,
     createdAt: { type: Date, required: true, default: Date.now },
     deliveredAt: Date,
   },
@@ -107,6 +109,8 @@ const tutoringRequestSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
+    completionAttemptId: String,
+    notificationRetryAt: Date,
     statusHistory: {
       type: [statusHistoryEntrySchema],
       default: [],

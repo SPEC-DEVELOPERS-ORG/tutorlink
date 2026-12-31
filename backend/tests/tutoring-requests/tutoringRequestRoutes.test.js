@@ -15,7 +15,10 @@ function responseRecorder() {
 }
 
 test('request route table applies the documented roles to lifecycle operations', () => {
-  const controller = Object.fromEntries(['create', 'list', 'get', 'accept', 'decline', 'withdraw', 'cancel', 'complete', 'confirmCompletion', 'rejectCompletion']
+  const controller = Object.fromEntries([
+    'create', 'list', 'get', 'accept', 'decline', 'withdraw', 'cancel',
+    'requestCompletion', 'complete', 'confirmCompletion', 'rejectCompletion',
+  ]
     .map((name) => [name, () => {}]));
   const authenticate = () => () => {};
   const authorizeRoles = (...roles) => Object.assign(() => {}, { allowedRoles: roles });
@@ -31,6 +34,9 @@ test('request route table applies the documented roles to lifecycle operations',
   assert.deepEqual(routes.get('PATCH /:id/decline'), ['tutor']);
   assert.deepEqual(routes.get('PATCH /:id/withdraw'), ['parent']);
   assert.deepEqual(routes.get('PATCH /:id/cancel'), ['parent', 'tutor']);
+  assert.deepEqual(routes.get('PATCH /:id/completion/request'), ['parent', 'tutor']);
+  assert.deepEqual(routes.get('PATCH /:id/completion/confirm'), ['parent', 'tutor']);
+  assert.deepEqual(routes.get('PATCH /:id/completion/reject'), ['parent', 'tutor']);
   assert.deepEqual(routes.get('PATCH /:id/complete'), ['parent', 'tutor']);
   assert.deepEqual(routes.get('PATCH /:id/complete/confirm'), ['parent', 'tutor']);
   assert.deepEqual(routes.get('PATCH /:id/complete/reject'), ['parent', 'tutor']);

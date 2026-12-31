@@ -35,5 +35,11 @@ export default function createAdminVerificationDocumentRoutes({
     auditAdministratorDenial,
     controller.streamTutorDocument,
   );
+  router.patch(
+    '/:id/documents/:docId/verification',
+    authenticate(),
+    requireAdministrator,
+    controller.decideTutorDocument,
+  );
   return router;
 }

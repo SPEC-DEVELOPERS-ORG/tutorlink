@@ -127,6 +127,7 @@ const tutorProfileSchema = new Schema(
       },
     },
     currentRevisionId: { type: Schema.Types.ObjectId, ref: 'ProfileRevision' },
+    credentialRevisionId: { type: Schema.Types.ObjectId, ref: 'ProfileRevision' },
   },
   { timestamps: true, optimisticConcurrency: true },
 );

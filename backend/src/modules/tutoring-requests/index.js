@@ -7,6 +7,7 @@ import createServiceAddressCleanupService from './application/serviceAddressClea
 import createTutoringRequestController from './presentation/tutoringRequestController.js';
 import createTutoringRequestRoutes from './presentation/tutoringRequestRoutes.js';
 import createScheduledServiceAddressCleanupRoutes from './presentation/scheduledServiceAddressCleanupRoutes.js';
+import createScheduledCompletionRoutes from './presentation/scheduledCompletionRoutes.js';
 
 export default function createTutoringRequestModule({
   authenticate,
@@ -15,7 +16,8 @@ export default function createTutoringRequestModule({
   getRequestContactDetails,
   requestNotifications,
   schedulerSecret,
-  withTransaction,
+  completionSchedulerSecret,
+  withDatabaseTransaction,
   models = {},
 }) {
   if (typeof getTutorEligibility !== 'function') {
@@ -33,6 +35,7 @@ export default function createTutoringRequestModule({
     getRequestContactDetails,
     AuditLog: models.AuditLog ?? AuditLog,
     notifications: requestNotifications,
+    withDatabaseTransaction,
   });
   const controller = createTutoringRequestController({ service });
   const routes = createTutoringRequestRoutes({ controller, authenticate, authorizeRoles });
@@ -41,14 +44,23 @@ export default function createTutoringRequestModule({
     Report: models.Report ?? Report,
     Review: models.Review ?? Review,
     AuditLog: models.AuditLog ?? AuditLog,
-    withTransaction,
+    withTransaction: withDatabaseTransaction,
   });
   const scheduledServiceAddressCleanupRoutes = createScheduledServiceAddressCleanupRoutes({
     service: serviceAddressCleanupService,
     secret: schedulerSecret,
   });
+  const scheduledCompletionRoutes = createScheduledCompletionRoutes({ service, secret: completionSchedulerSecret });
   async function countRequests() {
     return (models.TutoringRequest ?? TutoringRequest).countDocuments({}).exec();
   }
-  return { routes, service, controller, countRequests, serviceAddressCleanupService, scheduledServiceAddressCleanupRoutes };
+  return {
+    routes,
+    scheduledCompletionRoutes,
+    scheduledServiceAddressCleanupRoutes,
+    service,
+    controller,
+    countRequests,
+    serviceAddressCleanupService,
+  };
 }
