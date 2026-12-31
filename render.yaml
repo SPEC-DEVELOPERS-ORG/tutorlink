@@ -13,6 +13,14 @@ services:
         sync: false
       - key: JWT_ACCESS_SECRET
         sync: false
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: REFRESH_TOKEN_EXPIRES_IN
+        value: 30d
+      - key: AUTH_REFRESH_COOKIE_SAME_SITE
+        value: none
+      - key: AUTH_REFRESH_COOKIE_SECURE
+        value: true
       - key: TRUST_PROXY_HOPS
         sync: false
       - key: ADMIN_DASHBOARD_ORIGIN
@@ -23,6 +31,8 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         sync: false
+      - key: DOCUMENT_MAX_UPLOAD_BYTES
+        value: 10485760
       - key: SCHEDULER_SECRET
         sync: false
       - key: COMPLETION_SCHEDULER_SECRET

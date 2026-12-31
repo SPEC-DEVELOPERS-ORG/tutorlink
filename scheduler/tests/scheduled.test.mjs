@@ -56,18 +56,53 @@ test('a transient server failure is retried and a permanent client failure is no
   assert.equal(attempts, 1);
 });
 
+test('a transient response-body network failure is retried', async () => {
+  const job = schedulerJobs(environment, environment.BACKEND_URL, 'schedule-1')[0];
+  let attempts = 0;
+  await postScheduledJob(job, async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { ok: true, status: 200, json: async () => { throw new TypeError('body stream interrupted'); } };
+    }
+    return successfulResponse();
+  });
+  assert.equal(attempts, 2);
+});
+
 test('document cleanup reports operator-review jobs as a failed scheduled run', async () => {
   const job = schedulerJobs(environment, environment.BACKEND_URL, 'schedule-1')[0];
   await assert.rejects(postScheduledJob(job, async () => successfulResponse({ needsReview: 2 })), /2 document cleanup job/);
 });
 
-test('worker rejects incomplete configuration and non-HTTPS backend origins', async () => {
+test('worker rejects missing maintenance configuration and non-HTTPS backend origins', async () => {
   for (const overrides of [
-    { COMPLETION_SCHEDULER_SECRET: '' },
+    { SCHEDULER_SECRET: '' },
     { BACKEND_URL: 'http://tutorlink.example' },
   ]) {
     await assert.rejects(worker.scheduled({ scheduledTime: 'schedule-1' }, { ...environment, ...overrides }, {
       waitUntil() { assert.fail('Worker should validate configuration before scheduling work.'); },
     }));
   }
+});
+
+test('missing completion secret does not prevent maintenance jobs from running', async (context) => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    return successfulResponse();
+  };
+  context.after(() => { globalThis.fetch = originalFetch; });
+  let scheduledWork;
+
+  await worker.scheduled({ scheduledTime: 'schedule-1' }, {
+    ...environment,
+    COMPLETION_SCHEDULER_SECRET: '',
+  }, { waitUntil(promise) { scheduledWork = promise; } });
+
+  await assert.rejects(scheduledWork, /completion scheduler secret is not configured/);
+  assert.deepEqual(requests.map((url) => new URL(url).pathname).sort(), [
+    '/api/v1/internal/scheduled/document-cleanup',
+    '/api/v1/internal/scheduled/service-address-cleanup',
+  ]);
 });

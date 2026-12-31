@@ -2,6 +2,7 @@ import { Router } from 'express';
 import AccountWarning from './infrastructure/models/AccountWarning.js';
 import AuditLog from './infrastructure/models/AuditLog.js';
 import Report from './infrastructure/models/Report.js';
+import ServiceAddressRetentionFence from './infrastructure/models/ServiceAddressRetentionFence.js';
 import createAdminAccountManagementService from './application/adminAccountManagementService.js';
 import createAdminReviewModerationService from './application/adminReviewModerationService.js';
 import createAdminReportQueryService from './application/adminReportQueryService.js';
@@ -73,6 +74,7 @@ export default function createAdministrationModule({
   const reviewController = createAdminReviewController({ service: reviewModerationService });
   const reportSubmissionService = createReportSubmissionService({
     Report: models.Report ?? Report,
+    ServiceAddressRetentionFence: models.ServiceAddressRetentionFence ?? ServiceAddressRetentionFence,
     AuditLog: models.AuditLog ?? AuditLog,
     accounts,
     reviewReportTargets,

@@ -43,9 +43,18 @@ async function postScheduledJob(job, fetchImpl = fetch) {
       lastError = error;
     }
     if (response?.ok) {
-      const result = await response.json();
-      job.validate?.(result);
-      return result;
+      let result;
+      try {
+        result = await response.json();
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        lastError = error;
+        response = undefined;
+      }
+      if (response) {
+        job.validate?.(result);
+        return result;
+      }
     }
     if (response) {
       const error = new Error(`${job.name} endpoint returned ${response.status}.`);
@@ -71,16 +80,21 @@ export default {
     } catch {
       throw new Error('A valid HTTPS BACKEND_URL must be configured.');
     }
-    if (!env.SCHEDULER_SECRET || !env.COMPLETION_SCHEDULER_SECRET) {
-      throw new Error('Maintenance and completion scheduler secrets must be configured.');
+    if (!env.SCHEDULER_SECRET) {
+      throw new Error('The maintenance scheduler secret must be configured.');
     }
 
-    const jobs = schedulerJobs(env, backendUrl, controller.scheduledTime);
+    const allJobs = schedulerJobs(env, backendUrl, controller.scheduledTime);
+    const completionSecretMissing = !env.COMPLETION_SCHEDULER_SECRET;
+    const jobs = completionSecretMissing
+      ? allJobs.filter((job) => job.name !== 'automatic completion')
+      : allJobs;
     context.waitUntil((async () => {
       const results = await Promise.allSettled(jobs.map((job) => postScheduledJob(job)));
       const failures = results
         .map((result, index) => result.status === 'rejected' ? `${jobs[index].name}: ${result.reason.message}` : null)
         .filter(Boolean);
+      if (completionSecretMissing) failures.push('automatic completion: completion scheduler secret is not configured.');
       if (failures.length) throw new Error(`Scheduled backend work failed: ${failures.join('; ')}`);
     })());
   },

@@ -9,6 +9,8 @@ import StorageCleanupJob from "../../src/modules/tutor-verification/infrastructu
 import Notification from "../../src/modules/notifications/infrastructure/models/Notification.js";
 import TutoringRequest from "../../src/modules/tutoring-requests/infrastructure/models/TutoringRequest.js";
 import Review from "../../src/modules/reviews/infrastructure/models/Review.js";
+import Report from "../../src/modules/administration/infrastructure/models/Report.js";
+import ServiceAddressRetentionFence from "../../src/modules/administration/infrastructure/models/ServiceAddressRetentionFence.js";
 
 test("database connection uses the configured server selection timeout", async () => {
   const originalMongoUri = process.env.MONGODB_URI;
@@ -28,6 +30,9 @@ test("database connection uses the configured server selection timeout", async (
   const originalNotificationCreateIndexes = Notification.createIndexes;
   const originalRequestCreateIndexes = TutoringRequest.createIndexes;
   const originalReviewCreateIndexes = Review.createIndexes;
+  const originalReportCreateIndexes = Report.createIndexes;
+  const originalFenceCreateIndexes = ServiceAddressRetentionFence.createIndexes;
+  const originalFenceUpdateOne = ServiceAddressRetentionFence.updateOne;
   const fakeMongoUri = "mongodb://127.0.0.1:27017/tutorlink-test";
   const configuredTimeout = 12345;
   let connectionArguments;
@@ -65,6 +70,13 @@ test("database connection uses the configured server selection timeout", async (
   Review.createIndexes = async () => {
     createdIndexes.push("Review");
   };
+  Report.createIndexes = async () => {
+    createdIndexes.push("Report");
+  };
+  ServiceAddressRetentionFence.createIndexes = async () => {
+    createdIndexes.push("ServiceAddressRetentionFence");
+  };
+  ServiceAddressRetentionFence.updateOne = () => ({ exec: async () => ({ matchedCount: 1 }) });
 
   try {
     const { connectDatabase } = await import(
@@ -82,6 +94,9 @@ test("database connection uses the configured server selection timeout", async (
     Notification.createIndexes = originalNotificationCreateIndexes;
     TutoringRequest.createIndexes = originalRequestCreateIndexes;
     Review.createIndexes = originalReviewCreateIndexes;
+    Report.createIndexes = originalReportCreateIndexes;
+    ServiceAddressRetentionFence.createIndexes = originalFenceCreateIndexes;
+    ServiceAddressRetentionFence.updateOne = originalFenceUpdateOne;
 
     if (originalMongoUri === undefined) {
       delete process.env.MONGODB_URI;
@@ -128,6 +143,8 @@ test("database connection uses the configured server selection timeout", async (
     "Notification",
     "TutoringRequest",
     "Review",
+    "Report",
+    "ServiceAddressRetentionFence",
   ]);
 });
 
@@ -149,6 +166,9 @@ test("database connection does not complete until profile indexes are ensured", 
   const originalNotificationCreateIndexes = Notification.createIndexes;
   const originalRequestCreateIndexes = TutoringRequest.createIndexes;
   const originalReviewCreateIndexes = Review.createIndexes;
+  const originalReportCreateIndexes = Report.createIndexes;
+  const originalFenceCreateIndexes = ServiceAddressRetentionFence.createIndexes;
+  const originalFenceUpdateOne = ServiceAddressRetentionFence.updateOne;
   let releaseParentIndexes;
   let releaseTutorIndexes;
   let releaseRevisionIndexes;
@@ -157,6 +177,8 @@ test("database connection does not complete until profile indexes are ensured", 
   let releaseNotificationIndexes;
   let releaseRequestIndexes;
   let releaseReviewIndexes;
+  let releaseReportIndexes;
+  let releaseFenceIndexes;
 
   process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/tutorlink-test";
   process.env.SERVER_SELECTION_TIMEOUT_MS = "12345";
@@ -188,6 +210,13 @@ test("database connection does not complete until profile indexes are ensured", 
   Review.createIndexes = () => new Promise((resolve) => {
     releaseReviewIndexes = resolve;
   });
+  Report.createIndexes = () => new Promise((resolve) => {
+    releaseReportIndexes = resolve;
+  });
+  ServiceAddressRetentionFence.createIndexes = () => new Promise((resolve) => {
+    releaseFenceIndexes = resolve;
+  });
+  ServiceAddressRetentionFence.updateOne = () => ({ exec: async () => ({ matchedCount: 1 }) });
 
   let connectionSettled = false;
   try {
@@ -209,6 +238,8 @@ test("database connection does not complete until profile indexes are ensured", 
     releaseNotificationIndexes();
     releaseRequestIndexes();
     releaseReviewIndexes();
+    releaseReportIndexes();
+    releaseFenceIndexes();
     await connection;
     assert.equal(connectionSettled, true);
   } finally {
@@ -221,6 +252,9 @@ test("database connection does not complete until profile indexes are ensured", 
     Notification.createIndexes = originalNotificationCreateIndexes;
     TutoringRequest.createIndexes = originalRequestCreateIndexes;
     Review.createIndexes = originalReviewCreateIndexes;
+    Report.createIndexes = originalReportCreateIndexes;
+    ServiceAddressRetentionFence.createIndexes = originalFenceCreateIndexes;
+    ServiceAddressRetentionFence.updateOne = originalFenceUpdateOne;
 
     if (originalMongoUri === undefined) {
       delete process.env.MONGODB_URI;
@@ -271,6 +305,8 @@ test("database connection rejects startup when request, review, or notification 
     Notification,
     TutoringRequest,
     Review,
+    Report,
+    ServiceAddressRetentionFence,
   ];
   const originalCreateIndexes = models.map((model) => model.createIndexes);
   const originalConsoleError = console.error;

@@ -18,7 +18,7 @@ Keep the endpoints behind HTTPS. Do not put either secret in `wrangler.toml` or 
 
 Deploy this Worker only after the backend version with conditional upload completion and cleanup claim recovery is live on every backend instance. Do not overlap old upload handlers with scheduled cleanup; an old handler can still acknowledge an upload after a cleanup job has claimed its object.
 
-The Worker retries transient network, rate-limit, and server errors up to three times. It fails the scheduled invocation when an endpoint remains unavailable or document cleanup reports any `NeedsReview` jobs. Configure a Cloudflare alert for failed Worker invocations so exhausted cleanup jobs reach an operator; the application itself does not send email or page operators.
+The Worker retries transient network, response-body, rate-limit, and server errors up to three times. Maintenance jobs run even if `COMPLETION_SCHEDULER_SECRET` is missing; the scheduled invocation then fails after maintenance finishes so the configuration issue is still visible. It also fails when an endpoint remains unavailable or document cleanup reports any `NeedsReview` jobs. Configure a Cloudflare alert for failed Worker invocations so exhausted cleanup jobs reach an operator; the application itself does not send email or page operators.
 
 Service addresses are cleared 30 days after completion or cancellation. An active level 2 or 3 report against either participant, or against a review attached to the request, suspends clearing until the report is resolved or dismissed. The report system does not identify a single request for user-target reports, so a participant hold applies to their arrangements until the report closes.
 

@@ -13,13 +13,21 @@ const candidates = [
 ];
 
 function query(value) {
-  return { select: () => query(value), lean: () => query(value), exec: async () => value };
+  return {
+    select: () => query(value),
+    session: () => query(value),
+    lean: () => query(value),
+    exec: async () => value,
+  };
 }
 
 function setup() {
   const updates = [];
   const audits = [];
   const aggregatePipelines = [];
+  const events = [];
+  const reportCollection = { name: 'reports' };
+  const reviewCollection = { name: 'reviews' };
   const service = createServiceAddressCleanupService({
     TutoringRequest: {
       aggregate: (pipeline) => {
@@ -29,31 +37,51 @@ function setup() {
       updateOne: (filter, update, options) => ({
         exec: async () => {
           updates.push({ filter, update, options });
-          return { modifiedCount: 1 };
+          return { matchedCount: 1, modifiedCount: 1 };
         },
       }),
     },
     Report: {
-      find: () => query([
-        { targetType: 'user', targetId: parentTwo },
-        { targetType: 'review', targetId: 'review-1' },
-      ]),
+      collection: reportCollection,
+      findOne: (filter) => {
+        events.push('hold-check');
+        const targets = filter.$or.flatMap((condition) => condition.targetId.$in);
+        const heldTarget = targets.find((id) => String(id) === parentTwo || String(id) === 'review-1');
+        return query(heldTarget ? { _id: 'active-report' } : null);
+      },
     },
     Review: {
-      find: () => query([{ _id: 'review-1', requestId: 'request-review-hold' }]),
+      collection: reviewCollection,
+      find: (filter) => query(filter.requestId === 'request-review-hold'
+        ? [{ _id: 'review-1' }]
+        : []),
+    },
+    ServiceAddressRetentionFence: {
+      updateOne: (filter, update, options) => ({
+        exec: async () => {
+          events.push('write-fence');
+          assert.equal(filter._id, 'service-address-retention');
+          assert.deepEqual(update, { $inc: { revision: 1 } });
+          assert.equal(options.session?.id, 'session');
+          return { matchedCount: 1, modifiedCount: 1 };
+        },
+      }),
     },
     AuditLog: { create: async (entries, options) => audits.push({ entries, options }) },
     withTransaction: async (work) => work({ id: 'session' }),
     now: () => new Date('2026-12-26T00:00:00Z'),
   });
-  return { service, updates, audits, aggregatePipelines };
+  return { service, updates, audits, aggregatePipelines, events };
 }
 
 test('service-address cleanup clears expired addresses, audits them, and respects report holds', async () => {
-  const { service, updates, audits, aggregatePipelines } = setup();
+  const { service, updates, audits, aggregatePipelines, events } = setup();
 
   assert.deepEqual(await service.runBatch(), { examined: 3, cleared: 1, held: 2 });
-  assert.equal(aggregatePipelines[0].some((stage) => stage.$limit === 100), true);
+  const limitIndex = aggregatePipelines[0].findIndex((stage) => stage.$limit === 100);
+  const heldFilterIndex = aggregatePipelines[0].findIndex((stage) => stage.$match?.$expr?.$and?.some((condition) => condition.$eq?.[0]?.$size));
+  assert.ok(heldFilterIndex >= 0 && heldFilterIndex < limitIndex);
+  assert.deepEqual(events.slice(0, 2), ['write-fence', 'hold-check']);
   assert.equal(updates.length, 1);
   assert.equal(updates[0].filter._id, 'request-clear');
   assert.deepEqual(updates[0].update, { $unset: { serviceAddress: 1 } });

@@ -7,6 +7,7 @@ export default function createServiceAddressCleanupService({
   TutoringRequest,
   Report,
   Review,
+  ServiceAddressRetentionFence,
   AuditLog,
   withTransaction,
   now = () => new Date(),
@@ -57,53 +58,119 @@ export default function createServiceAddressCleanupService({
         },
       },
       { $match: { serviceAddressClosedAt: { $type: 'date', $lte: cutoff } } },
+      {
+        $lookup: {
+          from: Report.collection.name,
+          let: { parentId: '$parentId', tutorId: '$tutorId' },
+          pipeline: [{
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$targetType', 'user'] },
+                  { $in: ['$targetId', ['$$parentId', '$$tutorId']] },
+                  { $gte: ['$handlingLevel', 2] },
+                  { $eq: ['$isRetentionHoldActive', true] },
+                ],
+              },
+            },
+          }],
+          as: 'activePartyHolds',
+        },
+      },
+      {
+        $lookup: {
+          from: Review.collection.name,
+          let: { requestId: '$_id' },
+          pipeline: [
+            { $match: { $expr: { $eq: ['$requestId', '$$requestId'] } } },
+            { $project: { _id: 1 } },
+          ],
+          as: 'relatedReviews',
+        },
+      },
+      {
+        $lookup: {
+          from: Report.collection.name,
+          let: {
+            reviewIds: {
+              $map: { input: '$relatedReviews', as: 'review', in: '$$review._id' },
+            },
+          },
+          pipeline: [{
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$targetType', 'review'] },
+                  { $in: ['$targetId', '$$reviewIds'] },
+                  { $gte: ['$handlingLevel', 2] },
+                  { $eq: ['$isRetentionHoldActive', true] },
+                ],
+              },
+            },
+          }],
+          as: 'activeReviewHolds',
+        },
+      },
+      {
+        $match: {
+          $expr: {
+            $and: [
+              { $eq: [{ $size: '$activePartyHolds' }, 0] },
+              { $eq: [{ $size: '$activeReviewHolds' }, 0] },
+            ],
+          },
+        },
+      },
       { $sort: { serviceAddressClosedAt: 1, _id: 1 } },
       { $limit: limit },
-      { $project: { _id: 1, status: 1, parentId: 1, tutorId: 1, serviceAddressClosedAt: 1 } },
+      {
+        $project: {
+          _id: 1,
+          status: 1,
+          parentId: 1,
+          tutorId: 1,
+          serviceAddressClosedAt: 1,
+        },
+      },
     ]).exec();
-
-    if (!candidates.length) return { examined: 0, cleared: 0, held: 0 };
-
-    const partyIds = [...new Set(candidates.flatMap((request) => [String(request.parentId), String(request.tutorId)]))];
-    const requestIds = candidates.map((request) => request._id);
-    const candidateReviews = await Review.find({ requestId: { $in: requestIds } })
-      .select('_id requestId').lean().exec();
-    const reviewRequestIds = new Map(candidateReviews.map((review) => [String(review._id), String(review.requestId)]));
-    const activeReports = await Report.find({
-      handlingLevel: { $gte: 2 },
-      isRetentionHoldActive: true,
-      $or: [
-        { targetType: 'user', targetId: { $in: partyIds } },
-        { targetType: 'review', targetId: { $in: candidateReviews.map((review) => review._id) } },
-      ],
-    }).select('targetType targetId').lean().exec();
-    const heldPartyIds = new Set(activeReports
-      .filter((report) => report.targetType === 'user')
-      .map((report) => String(report.targetId)));
-    for (const report of activeReports.filter((item) => item.targetType === 'review')) {
-      const requestId = reviewRequestIds.get(String(report.targetId));
-      if (requestId) heldPartyIds.add(`request:${requestId}`);
-    }
 
     let cleared = 0;
     let held = 0;
     for (const request of candidates) {
-      if (heldPartyIds.has(String(request.parentId)) || heldPartyIds.has(String(request.tutorId)) ||
-        heldPartyIds.has(`request:${request._id}`)) {
-        held += 1;
-        continue;
-      }
-      const changed = await withTransaction(async (session) => {
+      const result = await withTransaction(async (session) => {
+        // Report submissions mutate this same singleton inside their transaction.
+        const fenceResult = await ServiceAddressRetentionFence.updateOne(
+          { _id: 'service-address-retention' },
+          { $inc: { revision: 1 } },
+          { session },
+        ).exec();
+        if (!fenceResult.matchedCount) throw new Error('Service-address retention fence is not initialized.');
+
+        const reviews = await Review.find({ requestId: request._id })
+          .select('_id').session(session).lean().exec();
+        const holdTargets = [
+          { targetType: 'user', targetId: { $in: [request.parentId, request.tutorId] } },
+        ];
+        if (reviews.length) {
+          holdTargets.push({ targetType: 'review', targetId: { $in: reviews.map((review) => review._id) } });
+        }
+        const activeHold = await Report.findOne({
+          handlingLevel: { $gte: 2 },
+          isRetentionHoldActive: true,
+          $or: holdTargets,
+        }).select('_id').session(session).lean().exec();
+        if (activeHold) return 'held';
+
         const terminalCondition = request.status === 'Cancelled'
           ? { cancelledAt: request.serviceAddressClosedAt }
           : { statusHistory: { $elemMatch: { toStatus: 'Completed', changedAt: request.serviceAddressClosedAt } } };
-        const result = await TutoringRequest.updateOne({
+        const updateResult = await TutoringRequest.updateOne({
           _id: request._id,
           status: request.status,
           serviceAddress: { $exists: true, $nin: [null, ''] },
           ...terminalCondition,
         }, { $unset: { serviceAddress: 1 } }, { session }).exec();
-        if (!result.modifiedCount) return false;
+        if (!updateResult.modifiedCount) return 'changed';
         await AuditLog.create([{
           actorType: 'System',
           action: 'SERVICE_ADDRESS_CLEARED_AFTER_RETENTION',
@@ -112,9 +179,10 @@ export default function createServiceAddressCleanupService({
           outcome: 'Allowed',
           correlationId: randomUUID(),
         }], { session });
-        return true;
+        return 'cleared';
       });
-      if (changed) cleared += 1;
+      if (result === 'held') held += 1;
+      if (result === 'cleared') cleared += 1;
     }
     return { examined: candidates.length, cleared, held };
   }
