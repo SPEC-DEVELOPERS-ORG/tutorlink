@@ -17,8 +17,12 @@ services:
         value: 15m
       - key: REFRESH_TOKEN_EXPIRES_IN
         value: 30d
+      - key: AUTH_PASSWORD_MIN_LENGTH
+        sync: false
+      - key: AUTH_PASSWORD_MAX_LENGTH
+        sync: false
       - key: AUTH_REFRESH_COOKIE_SAME_SITE
-        value: none
+        sync: false
       - key: AUTH_REFRESH_COOKIE_SECURE
         value: true
       - key: TRUST_PROXY_HOPS
