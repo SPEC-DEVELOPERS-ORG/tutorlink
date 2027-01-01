@@ -59,18 +59,47 @@ describe('AY1 shared UI components', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  test('StarRating calls onChange when interactive', () => {
+  test('StarRating exposes checked radio state, keyboard handling, and read-only accessibility', () => {
     const onChange = jest.fn();
-    const { getByLabelText } = render(<StarRating value={2} onChange={onChange} />);
+    const { getByLabelText, rerender } = render(<StarRating value={4} onChange={onChange} />);
+
+    expect(getByLabelText('Rate 4 out of 5 stars').props.accessibilityState).toEqual({
+      checked: true,
+    });
+    expect(getByLabelText('Rate 3 out of 5 stars').props.accessibilityState).toEqual({
+      checked: false,
+    });
 
     fireEvent.press(getByLabelText('Rate 4 out of 5 stars'));
     expect(onChange).toHaveBeenCalledWith(4);
+
+    const preventDefault = jest.fn();
+    fireEvent(getByLabelText('Rate 2 out of 5 stars'), 'keyDown', {
+      nativeEvent: { key: ' ' },
+      preventDefault,
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(2);
+
+    fireEvent(getByLabelText('Rate 2 out of 5 stars'), 'keyDown', {
+      nativeEvent: { key: 'ArrowRight' },
+      preventDefault,
+    });
+    expect(onChange).toHaveBeenCalledWith(3);
+
+    rerender(<StarRating value={0} onChange={onChange} />);
+    expect(getByLabelText('Rate 1 out of 5 stars').props.accessibilityState).toEqual({
+      checked: false,
+    });
+
+    rerender(<StarRating value={4} />);
+    expect(getByLabelText('Rated 4 out of 5 stars').props.accessible).toBe(true);
   });
 
-  test('ConfirmModal triggers confirm and cancel handlers', () => {
+  test('ConfirmModal exposes accessible name and triggers confirm/cancel handlers', () => {
     const onConfirm = jest.fn();
     const onCancel = jest.fn();
-    const { getByText } = render(
+    const { getByText, getByLabelText } = render(
       <ConfirmModal
         visible
         title="Cancel arrangement?"
@@ -82,6 +111,7 @@ describe('AY1 shared UI components', () => {
       />,
     );
 
+    expect(getByLabelText('Cancel arrangement?')).toBeTruthy();
     fireEvent.press(getByText('Keep'));
     fireEvent.press(getByText('Yes, cancel'));
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -96,20 +126,27 @@ describe('AY1 shared UI components', () => {
     expect(getByText('Changes Requested')).toBeTruthy();
   });
 
-  test('CredentialBadge uses exact documented labels and optional disclaimer', () => {
-    const { getByText, rerender } = render(<CredentialBadge status="Verified" showNote />);
+  test('CredentialBadge uses exact documented labels and shows qualification by default when verified', () => {
+    const { getByText, queryByText, rerender } = render(<CredentialBadge status="Verified" />);
     expect(getByText('Credentials reviewed')).toBeTruthy();
+    expect(getByText(/TutorLink administrators/i)).toBeTruthy();
     expect(getByText(/not a background check/i)).toBeTruthy();
 
     rerender(<CredentialBadge status="Pending" />);
     expect(getByText('Not yet verified')).toBeTruthy();
+    expect(queryByText(/not a background check/i)).toBeNull();
   });
 });
 
 describe('AY1 formatters and i18n helpers', () => {
   test('formatters handle valid and empty values cleanly', () => {
     expect(formatDate(null)).toBe('—');
+    expect(formatDate('2026-12-24')).toBe(new Date(2026, 11, 24).toLocaleDateString());
+    expect(formatCurrency(null)).toBe('—');
+    expect(formatCurrency('')).toBe('—');
+    expect(formatCurrency(0)).toBe('0 ETB');
     expect(formatCurrency(250)).toBe('250 ETB');
+    expect(formatRate(null, 'per_hour')).toBe('—');
     expect(formatRate(300, 'per_hour')).toBe('300 ETB / hour');
     expect(formatRating(0, 0)).toBe('New');
     expect(formatRating(4.65, 12)).toBe('4.7 (12)');

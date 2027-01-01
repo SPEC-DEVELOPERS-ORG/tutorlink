@@ -19,12 +19,17 @@ export function ConfirmModal({
       visible={Boolean(visible)}
       transparent
       animationType="fade"
+      accessibilityViewIsModal
+      accessibilityLabel={title || 'Confirmation dialog'}
       onRequestClose={loading ? undefined : onCancel}
     >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          accessibilityLabel="Close dialog"
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+          focusable={false}
           disabled={loading}
           onPress={onCancel}
         />
