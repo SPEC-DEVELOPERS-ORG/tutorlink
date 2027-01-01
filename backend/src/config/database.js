@@ -8,6 +8,8 @@ import StorageCleanupJob from "../modules/tutor-verification/infrastructure/mode
 import Notification from "../modules/notifications/infrastructure/models/Notification.js";
 import TutoringRequest from "../modules/tutoring-requests/infrastructure/models/TutoringRequest.js";
 import Review from "../modules/reviews/infrastructure/models/Review.js";
+import Report from "../modules/administration/infrastructure/models/Report.js";
+import ServiceAddressRetentionFence from "../modules/administration/infrastructure/models/ServiceAddressRetentionFence.js";
 
 export const isDatabaseConnected = () => {
   return mongoose.connection.readyState === 1;
@@ -47,7 +49,18 @@ export const connectDatabase = async () => {
       Notification.createIndexes(),
       TutoringRequest.createIndexes(),
       Review.createIndexes(),
+      Report.createIndexes(),
+      ServiceAddressRetentionFence.createIndexes(),
     ]);
+    try {
+      await ServiceAddressRetentionFence.updateOne(
+        { _id: 'service-address-retention' },
+        { $setOnInsert: { revision: 0 } },
+        { upsert: true },
+      ).exec();
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+    }
 
     console.log("MongoDB connected successfully.");
   } catch (error) {

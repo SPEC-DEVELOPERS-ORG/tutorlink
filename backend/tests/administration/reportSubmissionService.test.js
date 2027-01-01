@@ -8,7 +8,7 @@ const targetId = '507f1f77bcf86cd799439012';
 
 function setup({ reportError, auditError, holdError, recoveryError, recoveryResult } = {}) {
   const calls = {
-    reportWrites: [], auditWrites: [], holdCalls: [], recoveryCalls: [], targetCalls: [],
+    reportWrites: [], auditWrites: [], holdCalls: [], recoveryCalls: [], targetCalls: [], retentionFenceWrites: [],
     transactionCalls: 0, committed: 0, rolledBack: 0,
   };
   const Report = {
@@ -30,6 +30,12 @@ function setup({ reportError, auditError, holdError, recoveryError, recoveryResu
       if (auditError) throw auditError;
     },
   };
+  const ServiceAddressRetentionFence = {
+    updateOne(filter, update, options) {
+      calls.retentionFenceWrites.push({ filter, update, options });
+      return { exec: async () => ({ matchedCount: 1, modifiedCount: 1 }) };
+    },
+  };
   const withTransaction = async (work) => {
     calls.transactionCalls += 1;
     const session = { id: `session-${calls.transactionCalls}` };
@@ -44,6 +50,7 @@ function setup({ reportError, auditError, holdError, recoveryError, recoveryResu
   };
   const service = createReportSubmissionService({
     Report,
+    ServiceAddressRetentionFence,
     AuditLog,
     accounts: { getAccount: async (userId, options) => { calls.targetCalls.push({ userId, ...options }); return {}; } },
     reviewReportTargets: {
@@ -118,6 +125,9 @@ test('creates a report and audit record in one transaction with server-derived f
   assert.equal(calls.holdCalls[0].targetType, 'user');
   assert.equal(calls.holdCalls[0].targetId, targetId);
   assert.equal(calls.holdCalls[0].session, reportOptions.session);
+  assert.equal(calls.retentionFenceWrites.length, 1);
+  assert.equal(calls.retentionFenceWrites[0].filter._id, 'service-address-retention');
+  assert.equal(calls.retentionFenceWrites[0].options.session, reportOptions.session);
   assert.equal(calls.targetCalls[0].userId, targetId);
 });
 
@@ -132,6 +142,7 @@ test('uses an externally supplied session without starting a nested transaction'
   assert.equal(calls.reportWrites[0].documents[0].immediateChildSafetyRisk, true);
   assert.equal(calls.reportWrites[0].documents[0].handlingLevel, 3);
   assert.equal(calls.holdCalls[0].session, session);
+  assert.equal(calls.retentionFenceWrites[0].options.session, session);
 });
 
 test('recovers a deletion-boundary conflict in a separate transaction and flags follow-up', async () => {
@@ -146,6 +157,8 @@ test('recovers a deletion-boundary conflict in a separate transaction and flags 
   assert.equal(calls.recoveryCalls.length, 1);
   assert.equal(calls.holdCalls[0].session.id, 'session-1');
   assert.equal(calls.recoveryCalls[0].session.id, 'session-2');
+  assert.equal(calls.retentionFenceWrites.length, 1);
+  assert.equal(calls.retentionFenceWrites[0].options.session.id, 'session-2');
   assert.equal(calls.reportWrites[0].documents[0].documentPreservationStatus, 'PartialFailure');
   assert.equal(calls.reportWrites[0].documents[0].documentPreservationFailure.followUpRequired, false);
   assert.equal(calls.auditWrites.length, 2);
@@ -238,6 +251,7 @@ test('standard reports are recorded without requesting a document hold', async (
   assert.equal(result.handlingLevel, 1);
   assert.equal(calls.holdCalls.length, 0);
   assert.equal(calls.recoveryCalls.length, 0);
+  assert.equal(calls.retentionFenceWrites.length, 0);
   const [{ documents: [report], options }] = calls.reportWrites;
   assert.equal(report.documentPreservationStatus, 'NotRequired');
   assert.deepEqual(calls.targetCalls, [{ reviewId: targetId, reporterUserId, session: options.session }]);

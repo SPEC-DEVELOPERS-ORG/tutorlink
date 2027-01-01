@@ -43,12 +43,26 @@ function submissionDto(report) {
 
 export default function createReportSubmissionService({
   Report,
+  ServiceAddressRetentionFence,
   AuditLog,
   accounts,
   reviewReportTargets,
   documentService,
   withTransaction,
 }) {
+  async function serializeServiceAddressHold(session) {
+    if (!ServiceAddressRetentionFence) {
+      throw new TypeError('A service-address retention fence is required for safety reports.');
+    }
+    // Address cleanup mutates this singleton before its final hold check and clear.
+    const result = await ServiceAddressRetentionFence.updateOne(
+      { _id: 'service-address-retention' },
+      { $inc: { revision: 1 } },
+      { session },
+    ).exec();
+    if (!result.matchedCount) throw new Error('Service-address retention fence is not initialized.');
+  }
+
   async function validateTarget({ submission, reporterUserId, session }) {
     if (submission.targetType === 'user') {
       if (String(submission.targetId).toLowerCase() === String(reporterUserId).toLowerCase()) {
@@ -69,6 +83,7 @@ export default function createReportSubmissionService({
   }
 
   async function persistSubmission({ reporterUserId, submission, session, preservation }) {
+    if (submission.handlingLevel >= 2) await serializeServiceAddressHold(session);
     const [report] = await Report.create([{
       reporterUserId,
       targetType: submission.targetType,
