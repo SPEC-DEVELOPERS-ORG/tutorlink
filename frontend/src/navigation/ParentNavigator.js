@@ -1,13 +1,14 @@
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useState } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import { useAuth } from '../context/AuthContext';
-import { AppButton } from '../components/AppButton';
-import { ChangePasswordScreen } from '../features/auth/screens/ChangePasswordScreen';
-import { ParentProfileScreen } from '../features/parent/screens/ParentProfileScreen';
-import { ParentProfileFormScreen } from '../features/parent/screens/ParentProfileFormScreen';
-import { ParentAccountScreen } from '../features/parent/screens/ParentAccountScreen';
-import { tokens } from '../theme/tokens';
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { useState } from "react";
+import { View, Text, StyleSheet } from "react-native";
+import { useAuth } from "../context/AuthContext";
+import { AppButton } from "../components/AppButton";
+import { ChangePasswordScreen } from "../features/auth/screens/ChangePasswordScreen";
+import { ParentProfileScreen } from "../features/parent/screens/ParentProfileScreen";
+import { ParentProfileFormScreen } from "../features/parent/screens/ParentProfileFormScreen";
+import { ParentAccountScreen } from "../features/parent/screens/ParentAccountScreen";
+import { RequestSubmissionScreen } from "../features/request-form/screens/RequestSubmissionScreen";
+import { tokens } from "../theme/tokens";
 
 const Stack = createNativeStackNavigator();
 
@@ -30,17 +31,21 @@ function ParentHome({ navigation }) {
       <Text style={styles.subtitle}>Welcome to TutorLink</Text>
       <AppButton
         title="My Profile"
-        onPress={() => navigation.navigate('ParentProfile')}
+        onPress={() => navigation.navigate("ParentProfile")}
+      />
+      <AppButton
+        title="Request Tutoring"
+        onPress={() => navigation.navigate("RequestSubmission")}
       />
       <AppButton
         title="Account Settings"
         variant="secondary"
-        onPress={() => navigation.navigate('ParentAccount')}
+        onPress={() => navigation.navigate("ParentAccount")}
       />
       <AppButton
         title="Change Password"
         variant="ghost"
-        onPress={() => navigation.navigate('ChangePassword')}
+        onPress={() => navigation.navigate("ChangePassword")}
       />
       <AppButton
         title="Sign Out"
@@ -55,26 +60,35 @@ function ParentHome({ navigation }) {
 export function ParentNavigator() {
   return (
     <Stack.Navigator>
-      <Stack.Screen name="ParentHome" component={ParentHome} options={{ title: 'Home' }} />
+      <Stack.Screen
+        name="ParentHome"
+        component={ParentHome}
+        options={{ title: "Home" }}
+      />
       <Stack.Screen
         name="ParentProfile"
         component={ParentProfileScreen}
-        options={{ title: 'Parent Profile' }}
+        options={{ title: "Parent Profile" }}
       />
       <Stack.Screen
         name="ParentProfileForm"
         component={ParentProfileFormScreen}
-        options={{ title: 'Edit Parent Profile' }}
+        options={{ title: "Edit Parent Profile" }}
       />
       <Stack.Screen
         name="ParentAccount"
         component={ParentAccountScreen}
-        options={{ title: 'Account Settings' }}
+        options={{ title: "Account Settings" }}
+      />
+      <Stack.Screen
+        name="RequestSubmission"
+        component={RequestSubmissionScreen}
+        options={{ title: "Request Tutoring" }}
       />
       <Stack.Screen
         name="ChangePassword"
         component={ChangePasswordScreen}
-        options={{ title: 'Change Password' }}
+        options={{ title: "Change Password" }}
       />
     </Stack.Navigator>
   );
@@ -83,15 +97,15 @@ export function ParentNavigator() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     padding: tokens.spacing.lg,
     gap: tokens.spacing.md,
     backgroundColor: tokens.colors.background,
   },
   title: {
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: "700",
     color: tokens.colors.textPrimary,
   },
   subtitle: {
