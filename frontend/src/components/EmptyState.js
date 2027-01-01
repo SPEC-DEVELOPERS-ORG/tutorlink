@@ -6,8 +6,8 @@ import { Card } from './Card';
 
 export function EmptyState({
   icon = 'folder-open-outline',
-  title,
-  message,
+  title = 'No tutors found',
+  message = 'Try changing your search or filters.',
   actionLabel,
   onAction,
   style,
@@ -27,6 +27,8 @@ export function EmptyState({
     </Card>
   );
 }
+
+export default EmptyState;
 
 const styles = StyleSheet.create({
   container: {

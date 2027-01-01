@@ -7,6 +7,8 @@ const allowedFields = new Set([
   'neighborhood',
   'language',
   'gender',
+  'query',
+  'schedule',
   'minRate',
   'maxRate',
   'dayOfWeek',
@@ -17,6 +19,7 @@ const allowedFields = new Set([
   'limit',
 ]);
 const sorts = new Set(['rating', 'lowestPrice', 'highestPrice', 'experience']);
+const schedules = new Set(['Weekday Mornings', 'Weekday Afternoons', 'Weekday Evenings', 'Weekends', 'Flexible']);
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 function invalid(errors) {
@@ -44,10 +47,13 @@ export function validateTutorSearchQuery(query) {
 
   if (errors.length) throw invalid(errors);
 
-  for (const field of ['subject', 'gradeLevel', 'neighborhood', 'language', 'gender']) {
+  for (const field of ['subject', 'gradeLevel', 'neighborhood', 'language', 'gender', 'query']) {
     if (query[field] !== undefined && (!query[field].trim() || query[field].length > 100)) {
       errors.push({ field, message: 'This value must be a non-empty string of at most 100 characters.' });
     }
+  }
+  if (query.schedule !== undefined && !schedules.has(query.schedule)) {
+    errors.push({ field: 'schedule', message: 'Choose a supported preferred schedule.' });
   }
 
   const minRate = numberParam(query.minRate);
@@ -81,7 +87,7 @@ export function validateTutorSearchQuery(query) {
 
   if (errors.length) throw invalid(errors);
   return {
-    ...Object.fromEntries(['subject', 'gradeLevel', 'neighborhood', 'language', 'gender', 'dayOfWeek', 'startTime', 'endTime', 'sort'].filter((field) => query[field] !== undefined).map((field) => [field, query[field]?.trim?.() ?? query[field]])),
+    ...Object.fromEntries(['subject', 'gradeLevel', 'neighborhood', 'language', 'gender', 'query', 'schedule', 'dayOfWeek', 'startTime', 'endTime', 'sort'].filter((field) => query[field] !== undefined).map((field) => [field, query[field]?.trim?.() ?? query[field]])),
     ...(minRate !== undefined ? { minRate } : {}),
     ...(maxRate !== undefined ? { maxRate } : {}),
     page: page ?? 1,

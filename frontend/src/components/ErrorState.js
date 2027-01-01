@@ -1,12 +1,11 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { tokens } from '../theme/tokens';
-import { AppButton } from './AppButton';
 import { Card } from './Card';
 
 export function ErrorState({
   title = 'Something went wrong',
-  message,
+  message = 'Something went wrong.',
   retryLabel = 'Retry',
   onRetry,
   style,
@@ -22,12 +21,16 @@ export function ErrorState({
       </View>
       {typeof onRetry === 'function' ? (
         <View style={styles.actionWrap}>
-          <AppButton title={retryLabel} variant="secondary" onPress={onRetry} />
+          <Pressable accessibilityRole="button" accessibilityLabel={retryLabel} onPress={onRetry} style={styles.retryButton}>
+            <Text style={styles.retryText}>{retryLabel}</Text>
+          </Pressable>
         </View>
       ) : null}
     </Card>
   );
 }
+
+export default ErrorState;
 
 const styles = StyleSheet.create({
   container: {
@@ -64,4 +67,12 @@ const styles = StyleSheet.create({
   actionWrap: {
     alignSelf: 'stretch',
   },
+  retryButton: {
+    alignItems: 'center',
+    borderColor: tokens.colors.borderStrong,
+    borderRadius: tokens.radii.md,
+    borderWidth: 1,
+    paddingVertical: tokens.spacing.sm,
+  },
+  retryText: { color: tokens.colors.primary, fontWeight: '700' },
 });

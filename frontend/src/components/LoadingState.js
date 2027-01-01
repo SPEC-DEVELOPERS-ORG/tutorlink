@@ -1,14 +1,17 @@
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { tokens } from '../theme/tokens';
 
-export function LoadingState({ message = 'Loading...' }) {
+export function LoadingState({ message, label }) {
+  const text = label ?? message ?? 'Loading...';
   return (
     <View style={styles.box} accessibilityRole="progressbar">
       <ActivityIndicator size="large" color={tokens.colors.primary} />
-      <Text style={styles.desc}>{message}</Text>
+      <Text style={styles.desc}>{text}</Text>
     </View>
   );
 }
+
+export default LoadingState;
 
 const styles = StyleSheet.create({
   box: {

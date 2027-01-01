@@ -7,8 +7,8 @@ import { tokens } from '../theme/tokens';
  * Uses the exact documented labels: "Credentials reviewed" and "Not yet verified".
  * Credential review confirms document review only and is not a background check.
  */
-export function CredentialBadge({ status, showNote = false, style }) {
-  const normalized = String(status || '').trim().toLowerCase();
+export function CredentialBadge({ status, credentialStatus, showNote = false, style }) {
+  const normalized = String(credentialStatus ?? status ?? '').trim().toLowerCase();
   const isReviewed = normalized === 'verified';
   const label = isReviewed ? 'Credentials reviewed' : 'Not yet verified';
 
@@ -38,6 +38,8 @@ export function CredentialBadge({ status, showNote = false, style }) {
     </View>
   );
 }
+
+export default CredentialBadge;
 
 const styles = StyleSheet.create({
   wrapper: {

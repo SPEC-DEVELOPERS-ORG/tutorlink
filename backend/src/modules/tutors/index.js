@@ -34,7 +34,7 @@ export default function createTutorModule({ authenticate, authorizeRoles, docume
   const controller = createTutorRevisionController({ service });
   const revisionRoutes = createTutorRoutes({ controller, authenticate, authorizeRoles });
   const profileApiService = createTutorProfileApiService({ TutorProfile: TutorProfileModel });
-  const tutorSearchService = createTutorSearchService({ TutorProfile: TutorProfileModel });
+  const tutorSearchService = createTutorSearchService({ TutorProfile: TutorProfileModel, User: UserModel });
   async function updateRatingSummary(tutorId, { ratingAvg, ratingCount, session } = {}) {
     const update = {
       ratingAvg,

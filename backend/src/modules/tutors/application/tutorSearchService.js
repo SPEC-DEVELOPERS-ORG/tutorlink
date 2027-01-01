@@ -4,6 +4,7 @@ const publicFields = [
   'education',
   'category',
   'institution',
+  'description',
   'experienceYears',
   'gender',
   'subjects',
@@ -52,6 +53,16 @@ function buildFilter(query) {
   if (query.neighborhood) filter['publishedProfile.serviceAreas'] = query.neighborhood;
   if (query.language) filter['publishedProfile.languages'] = query.language;
   if (query.gender) filter['publishedProfile.gender'] = query.gender;
+  if (query.query) {
+    const escaped = query.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(escaped, 'i');
+    filter.$or = [
+      { 'publishedProfile.fullName': pattern },
+      { 'publishedProfile.subjects': pattern },
+      { 'publishedProfile.gradeLevels': pattern },
+      { 'publishedProfile.serviceAreas': pattern },
+    ];
+  }
   if (query.minRate !== undefined || query.maxRate !== undefined) {
     filter.searchRateAmount = {
       ...(query.minRate !== undefined ? { $gte: query.minRate } : {}),
@@ -64,6 +75,21 @@ function buildFilter(query) {
         dayOfWeek: query.dayOfWeek,
         startTime: { $lte: query.startTime },
         endTime: { $gte: query.endTime },
+      },
+    };
+  }
+  const schedule = {
+    'Weekday Mornings': { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], start: '06:00', end: '12:00' },
+    'Weekday Afternoons': { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], start: '12:00', end: '17:00' },
+    'Weekday Evenings': { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], start: '17:00', end: '22:00' },
+    Weekends: { days: ['Saturday', 'Sunday'], start: '06:00', end: '22:00' },
+  }[query.schedule];
+  if (schedule) {
+    filter['publishedProfile.availability'] = {
+      $elemMatch: {
+        dayOfWeek: { $in: schedule.days },
+        startTime: { $lt: schedule.end },
+        endTime: { $gt: schedule.start },
       },
     };
   }
@@ -105,7 +131,20 @@ function profileDto(profile) {
   return data;
 }
 
-export default function createTutorSearchService({ TutorProfile }) {
+export default function createTutorSearchService({ TutorProfile, User }) {
+  async function getPublicProfile(tutorId) {
+    const profile = await TutorProfile.findOne({
+      userId: tutorId,
+      approvalStatus: 'Approved',
+      publishedProfile: { $type: 'object' },
+    }).lean().exec();
+    if (!profile) return null;
+    if (User) {
+      const activeTutor = await User.exists({ _id: profile.userId, role: 'tutor', status: 'active' });
+      if (!activeTutor) return null;
+    }
+    return profileDto(profile);
+  }
   async function search(query) {
     const skip = (query.page - 1) * query.limit;
     const normalizeRate = query.minRate !== undefined || query.maxRate !== undefined || ['lowestPrice', 'highestPrice'].includes(query.sort);
@@ -180,7 +219,7 @@ export default function createTutorSearchService({ TutorProfile }) {
     };
   }
 
-  return { search };
+  return { search, getPublicProfile };
 }
 
 export { buildFilter, normalizeRateStage, sortStage };

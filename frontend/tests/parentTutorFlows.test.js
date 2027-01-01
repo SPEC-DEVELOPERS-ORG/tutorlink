@@ -1,3 +1,4 @@
+import { buildTutorSearchParams } from '../src/features/search/services/searchApi';
 import {
   validateLoginForm,
   validateRegisterForm,
@@ -6,6 +7,12 @@ import {
 } from '../src/utils/validators';
 
 describe('H2 parent and tutor authentication flows', () => {
+  test('includes preferred schedule, keyword, and pagination in tutor search', () => {
+    expect(buildTutorSearchParams({
+      schedule: 'Weekends', query: 'Mathematics', page: 2, limit: 10,
+    })).toBe('schedule=Weekends&query=Mathematics&page=2&limit=10');
+  });
+
   test('login validates Ethiopian phone and password', () => {
     expect(validateLoginForm('', '')).toMatchObject({
       phoneNumber: expect.any(String),

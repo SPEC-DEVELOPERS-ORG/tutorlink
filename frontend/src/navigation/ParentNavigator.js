@@ -7,6 +7,8 @@ import { ChangePasswordScreen } from '../features/auth/screens/ChangePasswordScr
 import { ParentProfileScreen } from '../features/parent/screens/ParentProfileScreen';
 import { ParentProfileFormScreen } from '../features/parent/screens/ParentProfileFormScreen';
 import { ParentAccountScreen } from '../features/parent/screens/ParentAccountScreen';
+import TutorSearchScreen from '../features/search/screens/TutorSearchScreen';
+import TutorDetailScreen from '../features/search/screens/TutorDetailScreen';
 import { tokens } from '../theme/tokens';
 
 const Stack = createNativeStackNavigator();
@@ -31,6 +33,10 @@ function ParentHome({ navigation }) {
       <AppButton
         title="My Profile"
         onPress={() => navigation.navigate('ParentProfile')}
+      />
+      <AppButton
+        title="Find Tutors"
+        onPress={() => navigation.navigate('TutorSearch')}
       />
       <AppButton
         title="Account Settings"
@@ -60,6 +66,16 @@ export function ParentNavigator() {
         name="ParentProfile"
         component={ParentProfileScreen}
         options={{ title: 'Parent Profile' }}
+      />
+      <Stack.Screen
+        name="TutorSearch"
+        component={TutorSearchScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="TutorDetail"
+        component={TutorDetailScreen}
+        options={{ title: 'Tutor profile' }}
       />
       <Stack.Screen
         name="ParentProfileForm"

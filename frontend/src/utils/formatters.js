@@ -12,7 +12,7 @@ export function formatDateTime(value, fallback = '—') {
   return date.toLocaleString();
 }
 
-export function formatCurrency(amount, currency = 'ETB', fallback = '—') {
+export function formatCurrency(amount, currency = 'ETB', fallback = 'Price not available') {
   const num = Number(amount);
   if (!Number.isFinite(num)) return fallback;
   const formatted = num.toLocaleString('en-US', {
@@ -42,4 +42,15 @@ export function formatList(items, fallback = '—') {
   if (!Array.isArray(items) || items.length === 0) return fallback;
   const cleaned = items.map((item) => String(item || '').trim()).filter(Boolean);
   return cleaned.length > 0 ? cleaned.join(', ') : fallback;
+}
+
+export function formatExperience(years) {
+  const value = Number(years);
+  if (!Number.isFinite(value) || value < 0) return 'Experience not specified';
+  if (value === 0) return 'New tutor';
+  return `${value} ${value === 1 ? 'year' : 'years'} experience`;
+}
+
+export function joinList(values) {
+  return formatList(values, 'Not specified');
 }

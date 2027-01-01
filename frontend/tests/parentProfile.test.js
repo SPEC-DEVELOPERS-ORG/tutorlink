@@ -7,6 +7,7 @@ import {
 } from '../src/features/parent/services/parentApi';
 import { validateParentProfile } from '../src/features/parent/utils/validateParentProfile';
 import { ParentProfileScreen } from '../src/features/parent/screens/ParentProfileScreen';
+import * as parentProfileHook from '../src/features/parent/hooks/useParentProfile';
 import { ParentProfileFormScreen } from '../src/features/parent/screens/ParentProfileFormScreen';
 import { ParentAccountScreen } from '../src/features/parent/screens/ParentAccountScreen';
 import {
@@ -19,6 +20,7 @@ import {
 } from '../src/mocks/services/parentMockService';
 import { clearMockHandlers, handleMockRequest } from '../src/mocks/mockClient';
 import { getErrorMessage } from '../src/i18n';
+import { ENV } from '../src/config/env';
 
 jest.mock('../src/services/apiClient', () => {
   const actual = jest.requireActual('../src/services/apiClient');
@@ -184,20 +186,27 @@ describe('R1 validation and error mapping', () => {
 
 describe('R1 screens', () => {
   beforeEach(() => {
+    jest.restoreAllMocks();
+    ENV.USE_MOCKS = false;
     jest.clearAllMocks();
   });
 
-  test('ParentProfileScreen shows profile data and navigates to edit', async () => {
+  test('ParentProfileScreen shows profile data and navigates to edit', () => {
     const navigation = { navigate: jest.fn() };
-    apiRequest.mockResolvedValueOnce({
-      userId: 'p1',
-      learnerGrade: 'Grade 7-8',
-      subjects: ['Mathematics', 'English'],
-      neighborhood: 'Ginjo Guduru',
+    jest.spyOn(parentProfileHook, 'useParentProfile').mockReturnValue({
+      loading: false,
+      loadError: null,
+      reload: jest.fn(),
+      profile: {
+        userId: 'p1',
+        learnerGrade: 'Grade 7-8',
+        subjects: ['Mathematics', 'English'],
+        neighborhood: 'Ginjo Guduru',
+      },
     });
 
     const { getByText } = render(<ParentProfileScreen navigation={navigation} />);
-    await waitFor(() => expect(getByText('Grade 7-8')).toBeTruthy());
+    expect(getByText('Grade 7-8')).toBeTruthy();
     expect(getByText('Mathematics, English')).toBeTruthy();
     expect(getByText('Ginjo Guduru')).toBeTruthy();
 
