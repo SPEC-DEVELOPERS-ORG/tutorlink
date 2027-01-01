@@ -39,6 +39,16 @@ export function TutorHomeScreen({ navigation }) {
         onPress={() => navigation.navigate('TutorDocuments')}
       />
       <AppButton
+        title="Incoming requests"
+        variant="secondary"
+        onPress={() => navigation.navigate('RequestsList')}
+      />
+      <AppButton
+        title="Help and information"
+        variant="ghost"
+        onPress={() => navigation.navigate('Help')}
+      />
+      <AppButton
         title="Change password"
         variant="ghost"
         onPress={() => navigation.navigate('ChangePassword')}
