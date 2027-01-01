@@ -9,6 +9,7 @@ import { ScreenContainer } from '../../../components/ScreenContainer';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
 import { Card } from '../../../components/Card';
+import { BrandLogo } from '../../../components/BrandLogo';
 
 export function LoginScreen({ navigation }) {
   const { login, sessionNotice, canRetryLogout, canRetryLocalCleanup, retryServerLogout, retryLocalCleanup } = useAuth();
@@ -37,6 +38,7 @@ export function LoginScreen({ navigation }) {
   return (
     <ScreenContainer>
       <View style={styles.header}>
+        <BrandLogo variant="full" style={styles.logo} />
         <Text style={typography.h1}>Welcome to TutorLink</Text>
         <Text style={typography.body}>
           Sign in to connect with verified tutors or manage home tutoring in Jimma.
@@ -89,6 +91,7 @@ export function LoginScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   header: { gap: 6, marginTop: 8 },
+  logo: { marginBottom: tokens.spacing.sm },
   errorBox: {
     backgroundColor: tokens.colors.errorBg,
     padding: tokens.spacing.md,
